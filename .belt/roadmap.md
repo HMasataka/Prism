@@ -166,7 +166,7 @@ prism/
 **ゴール**: ルーム内のメディアストリームをファイルとして録画する
 **完動品としての価値**: 会議の録画・アーカイブが可能
 
-- [ ] 録画実装: 録画フォーマット選定（WebM/MKV/MP4）、`internal/recording/recorder.go`（TrackRecorder）、録画の開始・停止 API、複数トラックの同期録画、ビルドタグ `//go:build recording` で分離
+- [x] 録画実装: 録画フォーマット選定（WebM/MKV/MP4）、`internal/recording/recorder.go`（TrackRecorder）、録画の開始・停止 API、複数トラックの同期録画、ビルドタグ `//go:build recording` で分離
 
 ## v0.16 — カスケード SFU
 
