@@ -106,18 +106,26 @@ func (r *Router) RemoveSender(peerID string) {
 // HandleNACK processes a NACK RTCP packet for the given subscriber peerID.
 // It looks up the sender's SeqMap to reverse-map rewritten sequence numbers,
 // fetches the original packets from the buffer, and retransmits them.
+// If 50% or more of the NACK'd packets were not found in the buffer, pliCallback
+// is invoked to request a keyframe from the publisher.
 // Returns the number of packets retransmitted.
 func (r *Router) HandleNACK(peerID string, nack *rtcp.TransportLayerNack) int {
 	r.mu.RLock()
 	entry, ok := r.senders[peerID]
+	pliCb := r.pliCallback
+	lastSSRC := r.lastSSRC
 	r.mu.RUnlock()
 	if !ok {
 		return 0
 	}
 	handler := buffer.NewNACKHandler(r.buffer, entry.seqMap, r.nackRateLimit)
-	return handler.HandleNACK(nack, func(pkt *rtp.Packet) error {
+	retransmitted, needsPLI := handler.HandleNACK(nack, func(pkt *rtp.Packet) error {
 		return entry.track.WriteRTP(pkt)
 	})
+	if needsPLI && pliCb != nil {
+		pliCb(lastSSRC)
+	}
+	return retransmitted
 }
 
 // writeRTPPacket fans out original to all registered senders. Each sender gets

@@ -2,6 +2,7 @@ package vp9
 
 import (
 	"testing"
+	"time"
 
 	"github.com/pion/rtp"
 )
@@ -275,6 +276,118 @@ func TestAllowEmptyPayload(t *testing.T) {
 	pkt := buildPacket([]byte{})
 	if f.Allow(pkt) {
 		t.Error("empty payload should be dropped")
+	}
+}
+
+// --- SVC pending keyframe timeout scenarios ---
+
+// TestSVCFilter_PendingTimeout_RetryAndPLI verifies that when a pending target
+// is set and no keyframe arrives within 5 seconds, needsPLI is re-raised and
+// pendingSetAt is reset. This is checked up to 3 retries.
+func TestSVCFilter_PendingTimeout_RetryAndPLI(t *testing.T) {
+	f, _ := NewSVCFilter(0, 0) // start: SID=0, TID=0
+
+	// Set a pending target upgrade.
+	if err := f.SetTargetLayers(1, 1); err != nil {
+		t.Fatal(err)
+	}
+	// Consume the initial PLI.
+	if !f.NeedsPLI() {
+		t.Fatal("expected initial NeedsPLI=true after SetTargetLayers")
+	}
+
+	// Backdating pendingSetAt to simulate 5+ second timeout.
+	f.mu.Lock()
+	f.pendingSetAt = time.Now().Add(-6 * time.Second)
+	f.mu.Unlock()
+
+	// Send a non-keyframe packet; this should trigger the timeout logic.
+	pkt := buildPacket(buildPayload(70, 0, 0, false, false)) // inter-frame SID=0
+	f.Allow(pkt)
+
+	// NeedsPLI should now be true (retry 1).
+	if !f.NeedsPLI() {
+		t.Fatal("expected NeedsPLI=true after first timeout")
+	}
+
+	f.mu.RLock()
+	retries := f.pendingRetries
+	hasPending := f.hasPending
+	f.mu.RUnlock()
+
+	if retries != 1 {
+		t.Errorf("expected pendingRetries=1, got %d", retries)
+	}
+	if !hasPending {
+		t.Error("expected hasPending=true after retry 1")
+	}
+}
+
+// TestSVCFilter_PendingTimeout_DiscardAfterMaxRetries verifies that after 3
+// retries, hasPending is set to false and the pending target is discarded.
+func TestSVCFilter_PendingTimeout_DiscardAfterMaxRetries(t *testing.T) {
+	f, _ := NewSVCFilter(0, 0)
+
+	if err := f.SetTargetLayers(1, 1); err != nil {
+		t.Fatal(err)
+	}
+	f.NeedsPLI() // consume initial PLI
+
+	// Simulate 3 retries by manually setting state.
+	f.mu.Lock()
+	f.pendingRetries = 3
+	f.pendingSetAt = time.Now().Add(-6 * time.Second)
+	f.mu.Unlock()
+
+	// Send a non-keyframe packet; retries >= 3 so pending should be discarded.
+	pkt := buildPacket(buildPayload(80, 0, 0, false, false))
+	f.Allow(pkt)
+
+	f.mu.RLock()
+	hasPending := f.hasPending
+	f.mu.RUnlock()
+
+	if hasPending {
+		t.Fatal("expected hasPending=false after max retries exceeded")
+	}
+
+	// NeedsPLI should not be set (we discarded, not retried).
+	if f.NeedsPLI() {
+		t.Fatal("expected NeedsPLI=false after discarding pending target")
+	}
+}
+
+// TestSVCFilter_PendingTimeout_ResetOnKeyframe verifies that when a keyframe
+// arrives after retries, pendingRetries is reset and target is promoted.
+func TestSVCFilter_PendingTimeout_ResetOnKeyframe(t *testing.T) {
+	f, _ := NewSVCFilter(0, 0)
+
+	if err := f.SetTargetLayers(1, 1); err != nil {
+		t.Fatal(err)
+	}
+	f.NeedsPLI() // consume
+
+	// Simulate 2 retries.
+	f.mu.Lock()
+	f.pendingRetries = 2
+	f.mu.Unlock()
+
+	// Send a keyframe; should promote pending and reset retries.
+	pkt := buildPacket(buildPayload(90, 0, 0, false, true)) // keyframe SID=0
+	if !f.Allow(pkt) {
+		t.Fatal("keyframe should be allowed")
+	}
+
+	f.mu.RLock()
+	hasPending := f.hasPending
+	retries := f.pendingRetries
+	f.mu.RUnlock()
+
+	if hasPending {
+		t.Error("expected hasPending=false after keyframe")
+	}
+	if retries != 0 {
+		t.Errorf("expected pendingRetries=0 after keyframe, got %d", retries)
 	}
 }
 

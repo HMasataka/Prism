@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/HMasataka/Prism/internal/buffer"
 	"github.com/HMasataka/Prism/internal/track"
@@ -37,6 +38,7 @@ type SimulcastRouter struct {
 	PublisherID   string
 	buffer        *buffer.RTPBuffer
 	nackRateLimit int
+	lastReceived  map[track.Layer]time.Time
 }
 
 // NewSimulcastRouter creates a SimulcastRouter with a cancellable context
@@ -45,7 +47,7 @@ type SimulcastRouter struct {
 // nackRateLimit is the maximum number of NACK retransmissions per second.
 func NewSimulcastRouter(parent context.Context, publisherID string, pubPC *webrtc.PeerConnection, bufferSize int, nackRateLimit int) *SimulcastRouter {
 	ctx, cancel := context.WithCancel(parent)
-	return &SimulcastRouter{
+	sr := &SimulcastRouter{
 		layerTable:    track.NewLayerTable(),
 		receivers:     make(map[track.Layer]*layerReceiver),
 		senders:       make(map[string]*senderEntry),
@@ -56,7 +58,10 @@ func NewSimulcastRouter(parent context.Context, publisherID string, pubPC *webrt
 		PublisherID:   publisherID,
 		buffer:        buffer.NewRTPBuffer(bufferSize),
 		nackRateLimit: nackRateLimit,
+		lastReceived:  make(map[track.Layer]time.Time),
 	}
+	go sr.monitorLayerHealth()
+	return sr
 }
 
 // AddLayer registers a new remote track as a simulcast layer. The Layer is
@@ -133,18 +138,31 @@ func (sr *SimulcastRouter) SetTargetLayer(l track.Layer) {
 }
 
 // HandleNACK processes a NACK RTCP packet for the given subscriber peerID.
+// If 50% or more of the NACK'd packets were not found in the buffer, a PLI is
+// sent to the publisher to request a keyframe.
 // Returns the number of packets retransmitted.
 func (sr *SimulcastRouter) HandleNACK(peerID string, nack *rtcp.TransportLayerNack) int {
 	sr.mu.RLock()
 	entry, ok := sr.senders[peerID]
+	targetLayer := sr.targetLayer
 	sr.mu.RUnlock()
 	if !ok {
 		return 0
 	}
 	handler := buffer.NewNACKHandler(sr.buffer, entry.seqMap, sr.nackRateLimit)
-	return handler.HandleNACK(nack, func(pkt *rtp.Packet) error {
+	retransmitted, needsPLI := handler.HandleNACK(nack, func(pkt *rtp.Packet) error {
 		return entry.track.WriteRTP(pkt)
 	})
+	if needsPLI && sr.pubPC != nil {
+		ssrc, ok := sr.layerTable.SSRCForLayer(targetLayer)
+		if ok {
+			pli := &rtcp.PictureLossIndication{MediaSSRC: ssrc}
+			if err := sr.pubPC.WriteRTCP([]rtcp.Packet{pli}); err != nil {
+				slog.Warn("simulcast: failed to send PLI on buffer miss", "ssrc", ssrc, "error", err)
+			}
+		}
+	}
+	return retransmitted
 }
 
 // ForwardPackets reads RTP packets from remote and forwards them to all
@@ -192,6 +210,11 @@ func (sr *SimulcastRouter) ForwardPackets(remote *webrtc.TrackRemote) {
 				continue
 			}
 		}
+
+		// Update lastReceived for this layer.
+		sr.mu.Lock()
+		sr.lastReceived[packetLayer] = time.Now()
+		sr.mu.Unlock()
 
 		if packetLayer != targetLayer {
 			continue
@@ -251,6 +274,75 @@ func (sr *SimulcastRouter) SwitchLayer(newLayer track.Layer) error {
 	}
 
 	return nil
+}
+
+// monitorLayerHealth runs in a goroutine and checks every second whether the
+// targetLayer has received a packet within the last 3 seconds. If not, it
+// calls fallbackLayer to switch to the best available layer.
+func (sr *SimulcastRouter) monitorLayerHealth() {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-sr.ctx.Done():
+			return
+		case <-ticker.C:
+			sr.mu.RLock()
+			targetLayer := sr.targetLayer
+			lastSeen, ok := sr.lastReceived[targetLayer]
+			sr.mu.RUnlock()
+			if ok && time.Since(lastSeen) > 3*time.Second {
+				slog.Warn("simulcast: target layer disappeared, falling back",
+					"publisherID", sr.PublisherID, "targetLayer", targetLayer)
+				sr.fallbackLayer()
+			}
+		}
+	}
+}
+
+// fallbackLayer selects the highest layer whose lastReceived timestamp is
+// within 3 seconds and switches to it. If no layer qualifies, nothing happens.
+// A recovered layer does not auto-restore targetLayer; an explicit SwitchLayer
+// call is required.
+func (sr *SimulcastRouter) fallbackLayer() {
+	sr.mu.Lock()
+	defer sr.mu.Unlock()
+
+	now := time.Now()
+	best := track.Layer(-1)
+	for layer := track.LayerHigh; layer >= track.LayerLow; layer-- {
+		if _, exists := sr.receivers[layer]; !exists {
+			continue
+		}
+		lastSeen, ok := sr.lastReceived[layer]
+		if ok && now.Sub(lastSeen) <= 3*time.Second {
+			best = layer
+			break
+		}
+	}
+
+	if best < 0 || best == sr.targetLayer {
+		return
+	}
+
+	// Notify senders of layer switch.
+	for _, entry := range sr.senders {
+		entry.rewriter.SwitchLayer()
+	}
+
+	slog.Info("simulcast: fallback layer selected",
+		"publisherID", sr.PublisherID, "from", sr.targetLayer, "to", best)
+	sr.targetLayer = best
+
+	// Send PLI to the fallback layer's SSRC if available.
+	if sr.pubPC != nil {
+		if newSSRC, ok := sr.layerTable.SSRCForLayer(best); ok {
+			pli := &rtcp.PictureLossIndication{MediaSSRC: newSSRC}
+			if err := sr.pubPC.WriteRTCP([]rtcp.Packet{pli}); err != nil {
+				slog.Warn("simulcast: failed to send PLI on fallback", "ssrc", newSSRC, "error", err)
+			}
+		}
+	}
 }
 
 // Close cancels the SimulcastRouter's context, stopping any ForwardPackets

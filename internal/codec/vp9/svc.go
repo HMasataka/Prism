@@ -2,7 +2,9 @@ package vp9
 
 import (
 	"errors"
+	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/pion/rtp"
 )
@@ -22,8 +24,10 @@ type SVCFilter struct {
 	mu      sync.RWMutex
 	current layerTarget
 	pending layerTarget
-	hasPending bool
-	needsPLI   bool
+	hasPending    bool
+	needsPLI      bool
+	pendingSetAt  time.Time
+	pendingRetries int
 
 	// forwarded is a ring buffer indexed by pictureID % 256.
 	// Each element is a bitmask of forwarded SIDs for that pictureID slot.
@@ -53,6 +57,8 @@ func (f *SVCFilter) SetTargetLayers(maxSpatial, maxTemporal uint8) error {
 	f.pending = layerTarget{spatial: maxSpatial, temporal: maxTemporal}
 	f.hasPending = true
 	f.needsPLI = true
+	f.pendingSetAt = time.Now()
+	f.pendingRetries = 0
 	return nil
 }
 
@@ -89,6 +95,23 @@ func (f *SVCFilter) Allow(pkt *rtp.Packet) bool {
 	if desc.IsKeyframe && f.hasPending {
 		f.current = f.pending
 		f.hasPending = false
+		f.pendingRetries = 0
+	}
+
+	// If pending and no keyframe yet, check for timeout.
+	if f.hasPending && !desc.IsKeyframe {
+		if time.Since(f.pendingSetAt) > 5*time.Second {
+			if f.pendingRetries < 3 {
+				f.needsPLI = true
+				f.pendingSetAt = time.Now()
+				f.pendingRetries++
+			} else {
+				slog.Error("svc: keyframe not received after retries, discarding pending target",
+					"pendingRetries", f.pendingRetries)
+				f.hasPending = false
+				f.pendingRetries = 0
+			}
+		}
 	}
 
 	cur := f.current

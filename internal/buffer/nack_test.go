@@ -32,7 +32,7 @@ func TestNACKHandler_BasicRetransmit(t *testing.T) {
 	nack := &rtcp.TransportLayerNack{
 		Nacks: []rtcp.NackPair{{PacketID: 50}},
 	}
-	retransmitted := handler.HandleNACK(nack, writeRTP)
+	retransmitted, _ := handler.HandleNACK(nack, writeRTP)
 
 	if retransmitted != 1 {
 		t.Fatalf("expected 1 retransmission, got %d", retransmitted)
@@ -63,7 +63,7 @@ func TestNACKHandler_MissingPacketSkipped(t *testing.T) {
 	nack := &rtcp.TransportLayerNack{
 		Nacks: []rtcp.NackPair{{PacketID: 50}},
 	}
-	retransmitted := handler.HandleNACK(nack, writeRTP)
+	retransmitted, _ := handler.HandleNACK(nack, writeRTP)
 
 	if retransmitted != 0 {
 		t.Fatalf("expected 0 retransmissions, got %d", retransmitted)
@@ -89,10 +89,83 @@ func TestNACKHandler_UnknownSeqMapSkipped(t *testing.T) {
 	nack := &rtcp.TransportLayerNack{
 		Nacks: []rtcp.NackPair{{PacketID: 50}},
 	}
-	retransmitted := handler.HandleNACK(nack, writeRTP)
+	retransmitted, _ := handler.HandleNACK(nack, writeRTP)
 
 	if retransmitted != 0 {
 		t.Fatalf("expected 0 retransmissions, got %d", retransmitted)
+	}
+}
+
+// TestNACKHandler_NeedsPLI_AllMissing verifies that needsPLI is true when all
+// NACK'd packets are missing from the buffer (100% miss rate >= 50%).
+func TestNACKHandler_NeedsPLI_AllMissing(t *testing.T) {
+	buf := NewRTPBuffer(512)
+	seqMap := NewSeqMap(512)
+
+	// Record mappings but do NOT store packets in the buffer.
+	seqMap.Record(10, 50)
+	seqMap.Record(11, 51)
+
+	handler := NewNACKHandler(buf, seqMap, 1000)
+	writeRTP := func(p *rtp.Packet) error { return nil }
+
+	nack := &rtcp.TransportLayerNack{
+		Nacks: []rtcp.NackPair{{PacketID: 50}, {PacketID: 51}},
+	}
+	_, needsPLI := handler.HandleNACK(nack, writeRTP)
+	if !needsPLI {
+		t.Fatal("expected needsPLI=true when all packets are missing from buffer")
+	}
+}
+
+// TestNACKHandler_NeedsPLI_MajorityMissing verifies needsPLI is true when more
+// than 50% of NACK'd packets are missing.
+func TestNACKHandler_NeedsPLI_MajorityMissing(t *testing.T) {
+	buf := NewRTPBuffer(512)
+	seqMap := NewSeqMap(512)
+
+	// Store only 1 out of 3; miss rate = 2/3 > 50%.
+	pkt := &rtp.Packet{Header: rtp.Header{SequenceNumber: 10}, Payload: []byte{1}}
+	buf.Store(pkt)
+	seqMap.Record(10, 50)
+	seqMap.Record(11, 51)
+	seqMap.Record(12, 52)
+
+	handler := NewNACKHandler(buf, seqMap, 1000)
+	writeRTP := func(p *rtp.Packet) error { return nil }
+
+	nack := &rtcp.TransportLayerNack{
+		Nacks: []rtcp.NackPair{{PacketID: 50}, {PacketID: 51}, {PacketID: 52}},
+	}
+	_, needsPLI := handler.HandleNACK(nack, writeRTP)
+	if !needsPLI {
+		t.Fatal("expected needsPLI=true when majority of packets are missing")
+	}
+}
+
+// TestNACKHandler_NeedsPLI_FalseWhenMostFound verifies needsPLI is false when
+// less than 50% of NACK'd packets are missing.
+func TestNACKHandler_NeedsPLI_FalseWhenMostFound(t *testing.T) {
+	buf := NewRTPBuffer(512)
+	seqMap := NewSeqMap(512)
+
+	// Store 2 out of 3; miss rate = 1/3 < 50%.
+	for i := uint16(10); i <= 11; i++ {
+		pkt := &rtp.Packet{Header: rtp.Header{SequenceNumber: i}, Payload: []byte{byte(i)}}
+		buf.Store(pkt)
+		seqMap.Record(i, i+40)
+	}
+	seqMap.Record(12, 52) // no buffer entry for this one
+
+	handler := NewNACKHandler(buf, seqMap, 1000)
+	writeRTP := func(p *rtp.Packet) error { return nil }
+
+	nack := &rtcp.TransportLayerNack{
+		Nacks: []rtcp.NackPair{{PacketID: 50}, {PacketID: 51}, {PacketID: 52}},
+	}
+	_, needsPLI := handler.HandleNACK(nack, writeRTP)
+	if needsPLI {
+		t.Fatal("expected needsPLI=false when less than 50% of packets are missing")
 	}
 }
 
@@ -126,7 +199,7 @@ func TestNACKHandler_RateLimit(t *testing.T) {
 	}
 	nack := &rtcp.TransportLayerNack{Nacks: pairs}
 
-	retransmitted := handler.HandleNACK(nack, writeRTP)
+	retransmitted, _ := handler.HandleNACK(nack, writeRTP)
 
 	// With burst=3, only 3 should be allowed.
 	if retransmitted > 3 {
