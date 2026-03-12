@@ -1,0 +1,80 @@
+syntax = "proto3";
+
+package signaling.v1;
+
+option go_package = "github.com/HMasataka/Prism/api/proto/signaling/v1;signalingv1";
+
+// SignalingService provides bidirectional streaming for WebRTC signaling.
+service SignalingService {
+  rpc Signaling(stream SignalingRequest) returns (stream SignalingResponse);
+}
+
+// SignalingRequest is sent by a client to the server.
+message SignalingRequest {
+  oneof message {
+    JoinRequest      join      = 1;
+    SDPMessage       sdp       = 2;
+    CandidateMessage candidate = 3;
+    LayerMessage     layer     = 4;
+    SVCLayerMessage  svc_layer = 5;
+  }
+}
+
+// SignalingResponse is sent by the server to a client.
+message SignalingResponse {
+  oneof message {
+    SDPMessage       sdp       = 1;
+    CandidateMessage candidate = 2;
+    ErrorMessage     error     = 3;
+    PeerEvent        peer      = 4;
+  }
+}
+
+// JoinRequest is sent when a client joins a room.
+message JoinRequest {
+  string room_id = 1;
+  string token   = 2;
+}
+
+// SDPMessage carries an SDP offer or answer.
+// type must be "offer" or "answer".
+// target must be "publisher" or "subscriber".
+message SDPMessage {
+  string sdp    = 1;
+  string type   = 2;
+  string target = 3;
+}
+
+// CandidateMessage carries an ICE candidate.
+// target must be "publisher" or "subscriber".
+message CandidateMessage {
+  string candidate        = 1;
+  string sdp_mid          = 2;
+  uint32 sdp_mline_index  = 3;
+  string target           = 4;
+}
+
+// LayerMessage is sent by a client to switch the simulcast layer for a track.
+message LayerMessage {
+  string track_id = 1;
+  string layer    = 2; // "low", "mid", "high", "auto"
+}
+
+// SVCLayerMessage is sent by a client to set the SVC layer target.
+message SVCLayerMessage {
+  string track_id           = 1;
+  int32  max_spatial_layer  = 2;
+  int32  max_temporal_layer = 3;
+}
+
+// ErrorMessage is sent when an error occurs.
+message ErrorMessage {
+  string code    = 1;
+  string message = 2;
+}
+
+// PeerEvent is sent when a peer joins or leaves a room.
+message PeerEvent {
+  string peer_id    = 1;
+  string event_type = 2; // "peer_joined" or "peer_left"
+}
