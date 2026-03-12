@@ -63,6 +63,18 @@ type AudioMixConfig struct {
 	FrameSizeMs int
 }
 
+// RecordingConfig holds configuration for server-side recording.
+// OutputDir is the directory where recorded files are written (default: "./recordings").
+// MaxDuration is the maximum duration of a single recording (default: 2 hours).
+// MaxFileSize is the maximum file size in bytes (default: 4 GiB).
+// MaxConcurrent is the maximum number of concurrent recordings (default: 5).
+type RecordingConfig struct {
+	OutputDir     string
+	MaxDuration   time.Duration
+	MaxFileSize   int64
+	MaxConcurrent int
+}
+
 // BWEConfig holds Bandwidth Estimation (BWE) configuration.
 // Enabled controls whether BWE layer selection (LayerSelector + BitrateProbe)
 // is active for SimulcastRouters.
@@ -102,6 +114,7 @@ type ServerConfig struct {
 	Auth           AuthConfig
 	BWE            BWEConfig
 	AudioMix       AudioMixConfig
+	Recording      RecordingConfig
 	AllowedOrigins []string
 }
 
@@ -145,6 +158,12 @@ func DefaultConfig() ServerConfig {
 			MaxSources:  10,
 			BufferDepth: 3,
 			FrameSizeMs: 20,
+		},
+		Recording: RecordingConfig{
+			OutputDir:     "./recordings",
+			MaxDuration:   2 * time.Hour,
+			MaxFileSize:   4 * 1024 * 1024 * 1024,
+			MaxConcurrent: 5,
 		},
 		AllowedOrigins: []string{"localhost:*", "127.0.0.1:*"},
 	}
