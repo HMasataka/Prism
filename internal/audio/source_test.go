@@ -12,7 +12,7 @@ import (
 // packet so the decoder accepts it.
 func encodeSilence(t *testing.T, frameSizeMs int) []byte {
 	t.Helper()
-	enc, err := newTestEncoder(frameSizeMs)
+	enc, err := newTestEncoder()
 	if err != nil {
 		t.Fatalf("encoder: %v", err)
 	}
@@ -27,7 +27,7 @@ func encodeSilence(t *testing.T, frameSizeMs int) []byte {
 }
 
 func TestNewAudioSource(t *testing.T) {
-	src, err := NewAudioSource(3, 20)
+	src, err := NewAudioSource(3, 20, func() {})
 	if err != nil {
 		t.Fatalf("NewAudioSource: %v", err)
 	}
@@ -37,7 +37,7 @@ func TestNewAudioSource(t *testing.T) {
 // TestReadFrameSilenceWhenEmpty verifies that ReadFrame returns silence when
 // no packets have been written.
 func TestReadFrameSilenceWhenEmpty(t *testing.T) {
-	src, err := NewAudioSource(3, 20)
+	src, err := NewAudioSource(3, 20, func() {})
 	if err != nil {
 		t.Fatalf("NewAudioSource: %v", err)
 	}
@@ -55,7 +55,7 @@ func TestReadFrameSilenceWhenEmpty(t *testing.T) {
 func TestRingBufferOverflow(t *testing.T) {
 	const depth = 3
 	const frameSizeMs = 20
-	src, err := NewAudioSource(depth, frameSizeMs)
+	src, err := NewAudioSource(depth, frameSizeMs, func() {})
 	if err != nil {
 		t.Fatalf("NewAudioSource: %v", err)
 	}
@@ -79,7 +79,7 @@ func TestRingBufferOverflow(t *testing.T) {
 func TestRingBufferDrain(t *testing.T) {
 	const depth = 3
 	const frameSizeMs = 20
-	src, err := NewAudioSource(depth, frameSizeMs)
+	src, err := NewAudioSource(depth, frameSizeMs, func() {})
 	if err != nil {
 		t.Fatalf("NewAudioSource: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestRingBufferDrain(t *testing.T) {
 // DTX timeout elapses after the last WritePacket.
 func TestDTXSilenceAfterTimeout(t *testing.T) {
 	const frameSizeMs = 20
-	src, err := NewAudioSource(3, frameSizeMs)
+	src, err := NewAudioSource(3, frameSizeMs, func() {})
 	if err != nil {
 		t.Fatalf("NewAudioSource: %v", err)
 	}
@@ -141,7 +141,7 @@ func TestDTXSilenceAfterTimeout(t *testing.T) {
 // when a timestamp gap triggers PLC.
 func TestPLCOnTimestampGap(t *testing.T) {
 	const frameSizeMs = 20
-	src, err := NewAudioSource(5, frameSizeMs)
+	src, err := NewAudioSource(5, frameSizeMs, func() {})
 	if err != nil {
 		t.Fatalf("NewAudioSource: %v", err)
 	}

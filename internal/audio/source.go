@@ -3,6 +3,8 @@
 package audio
 
 import (
+	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -23,21 +25,29 @@ const (
 // the resulting PCM frames into the ring buffer. ReadFrame pops the oldest
 // frame; if the buffer is empty or DTX timeout has elapsed it returns silence.
 type AudioSource struct {
-	mu          sync.Mutex
-	dec         *opus.Decoder
-	ring        [][]int16 // ring buffer of PCM frames
-	depth       int       // capacity of ring buffer
-	head        int       // next read slot
-	tail        int       // next write slot
-	count       int       // number of filled slots
-	frameSamples int      // samples per frame (sampleRate * frameSizeMs / 1000)
-	lastRecv    time.Time
-	lastTS      uint32
+	mu           sync.Mutex
+	dec          *opus.Decoder
+	ring         [][]int16 // ring buffer of PCM frames
+	depth        int       // capacity of ring buffer
+	head         int       // next read slot
+	tail         int       // next write slot
+	count        int       // number of filled slots
+	frameSamples int       // samples per frame (sampleRate * frameSizeMs / 1000)
+	lastRecv     time.Time
+	lastTS       uint32
+	cancel       context.CancelFunc
 }
 
 // NewAudioSource creates an AudioSource with the given ring-buffer depth and
-// frame size in milliseconds.
-func NewAudioSource(bufferDepth, frameSizeMs int) (*AudioSource, error) {
+// frame size in milliseconds. cancel is called when Close is invoked to stop
+// the associated read goroutine.
+func NewAudioSource(bufferDepth, frameSizeMs int, cancel context.CancelFunc) (*AudioSource, error) {
+	if bufferDepth <= 0 {
+		return nil, fmt.Errorf("NewAudioSource: bufferDepth must be > 0, got %d", bufferDepth)
+	}
+	if frameSizeMs <= 0 {
+		return nil, fmt.Errorf("NewAudioSource: frameSizeMs must be > 0, got %d", frameSizeMs)
+	}
 	dec, err := opus.NewDecoder(opusSampleRate, opusChannels)
 	if err != nil {
 		return nil, err
@@ -53,6 +63,7 @@ func NewAudioSource(bufferDepth, frameSizeMs int) (*AudioSource, error) {
 		depth:        bufferDepth,
 		frameSamples: frameSamples,
 		lastRecv:     time.Time{},
+		cancel:       cancel,
 	}, nil
 }
 
@@ -138,8 +149,9 @@ func (s *AudioSource) ReadFrame(out []int16) []int16 {
 	return out[:s.frameSamples]
 }
 
-// Close releases the Opus decoder.
+// Close cancels the associated goroutine context and releases resources.
 func (s *AudioSource) Close() {
-	// opus.Decoder has no explicit close in hraban/opus.v2; this method exists
-	// for lifecycle symmetry and future resource management.
+	if s.cancel != nil {
+		s.cancel()
+	}
 }
