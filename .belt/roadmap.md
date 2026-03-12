@@ -158,8 +158,8 @@ prism/
 **ゴール**: Opus デコード → PCM 加算ミキシング → 再エンコードによる音声ミキシング
 **完動品としての価値**: 全参加者の音声をミックスして各参加者に配信できる
 
-- [ ] Opus デコード/エンコード: 依存追加（`gopkg.in/hraban/opus.v2`、cgo）、`internal/audio/mixer.go`、AudioSource バッファ管理（20ms フレーム単位）、ビルドタグ `//go:build audiomix` で分離
-- [ ] ミキシングロジック: PCM 加算ミキシング、クリッピング防止（リミッター）、自分の音声除外（exclude パターン）。3 人以上でミキシング動作検証
+- [x] Opus デコード/エンコード: 依存追加（`gopkg.in/hraban/opus.v2`、cgo）、`internal/audio/mixer.go`、AudioSource バッファ管理（20ms フレーム単位）、ビルドタグ `//go:build audiomix` で分離
+- [x] ミキシングロジック: PCM 加算ミキシング、クリッピング防止（リミッター）、自分の音声除外（exclude パターン）。3 人以上でミキシング動作検証
 
 ## v0.15 — 録画機能
 
