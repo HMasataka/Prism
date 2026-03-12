@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/HMasataka/Prism/internal/auth"
+	"github.com/HMasataka/Prism/internal/bwe"
 	"github.com/HMasataka/Prism/internal/room"
 	"github.com/HMasataka/Prism/internal/signaling"
 	"github.com/HMasataka/Prism/internal/track"
@@ -460,8 +461,17 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if currentRoom != nil {
-				if err := currentRoom.SwitchLayer(payload.TrackID, layer); err != nil {
-					slog.Warn("SwitchLayer failed", "trackID", payload.TrackID, "layer", payload.Layer, "error", err)
+				if layer == track.LayerAuto {
+					if err := currentRoom.SetLayerMode(payload.TrackID, bwe.ModeAuto); err != nil {
+						slog.Warn("SetLayerMode auto failed", "trackID", payload.TrackID, "error", err)
+					}
+				} else {
+					if err := currentRoom.SetLayerMode(payload.TrackID, bwe.ModeManual); err != nil {
+						slog.Warn("SetLayerMode manual failed", "trackID", payload.TrackID, "error", err)
+					}
+					if err := currentRoom.SwitchLayer(payload.TrackID, layer); err != nil {
+						slog.Warn("SwitchLayer failed", "trackID", payload.TrackID, "layer", payload.Layer, "error", err)
+					}
 				}
 			}
 

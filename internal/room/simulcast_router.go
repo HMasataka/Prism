@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/HMasataka/Prism/internal/buffer"
+	"github.com/HMasataka/Prism/internal/bwe"
 	"github.com/HMasataka/Prism/internal/track"
+	"github.com/HMasataka/Prism/pkg/config"
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
@@ -39,13 +41,16 @@ type SimulcastRouter struct {
 	buffer        *buffer.RTPBuffer
 	nackRateLimit int
 	lastReceived  map[track.Layer]time.Time
+	layerSelector *bwe.LayerSelector
+	bitrateProbe  *bwe.BitrateProbe
 }
 
 // NewSimulcastRouter creates a SimulcastRouter with a cancellable context
 // derived from parent. pubPC is stored for future PLI forwarding.
 // bufferSize is the number of slots in the RTP ring buffer.
 // nackRateLimit is the maximum number of NACK retransmissions per second.
-func NewSimulcastRouter(parent context.Context, publisherID string, pubPC *webrtc.PeerConnection, bufferSize int, nackRateLimit int) *SimulcastRouter {
+// bweEnabled and bweCfg control whether BWE-based layer selection is active.
+func NewSimulcastRouter(parent context.Context, publisherID string, pubPC *webrtc.PeerConnection, bufferSize int, nackRateLimit int, bweEnabled bool, bweCfg config.BWEConfig) *SimulcastRouter {
 	ctx, cancel := context.WithCancel(parent)
 	sr := &SimulcastRouter{
 		layerTable:    track.NewLayerTable(),
@@ -59,6 +64,15 @@ func NewSimulcastRouter(parent context.Context, publisherID string, pubPC *webrt
 		buffer:        buffer.NewRTPBuffer(bufferSize),
 		nackRateLimit: nackRateLimit,
 		lastReceived:  make(map[track.Layer]time.Time),
+	}
+	if bweEnabled {
+		lsCfg := bwe.LayerSelectorConfig{
+			HysteresisUp:    bweCfg.HysteresisUp,
+			HysteresisDown:  bweCfg.HysteresisDown,
+			MinHoldDuration: bweCfg.MinHoldDuration,
+		}
+		sr.layerSelector = bwe.NewLayerSelector(lsCfg)
+		sr.bitrateProbe = bwe.NewBitrateProbe(bweCfg.ProbeWindow)
 	}
 	go sr.monitorLayerHealth()
 	return sr
@@ -216,6 +230,11 @@ func (sr *SimulcastRouter) ForwardPackets(remote *webrtc.TrackRemote) {
 		sr.lastReceived[packetLayer] = time.Now()
 		sr.mu.Unlock()
 
+		// Record packet for BWE bitrate measurement (before targetLayer filter).
+		if sr.bitrateProbe != nil {
+			sr.bitrateProbe.RecordPacket(packetLayer, n)
+		}
+
 		if packetLayer != targetLayer {
 			continue
 		}
@@ -333,6 +352,9 @@ func (sr *SimulcastRouter) fallbackLayer() {
 	slog.Info("simulcast: fallback layer selected",
 		"publisherID", sr.PublisherID, "from", sr.targetLayer, "to", best)
 	sr.targetLayer = best
+	if sr.layerSelector != nil {
+		sr.layerSelector.NotifyFallback(best)
+	}
 
 	// Send PLI to the fallback layer's SSRC if available.
 	if sr.pubPC != nil {
@@ -349,4 +371,14 @@ func (sr *SimulcastRouter) fallbackLayer() {
 // goroutines.
 func (sr *SimulcastRouter) Close() {
 	sr.cancel()
+}
+
+// BitrateProbe returns the BitrateProbe for this router, or nil if BWE is disabled.
+func (sr *SimulcastRouter) BitrateProbe() *bwe.BitrateProbe {
+	return sr.bitrateProbe
+}
+
+// LayerSelector returns the LayerSelector for this router, or nil if BWE is disabled.
+func (sr *SimulcastRouter) LayerSelector() *bwe.LayerSelector {
+	return sr.layerSelector
 }
