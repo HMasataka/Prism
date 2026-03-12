@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"sync"
 
+	"github.com/HMasataka/Prism/internal/buffer"
 	"github.com/HMasataka/Prism/internal/track"
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
@@ -34,11 +35,13 @@ type SimulcastRouter struct {
 	ctx         context.Context
 	cancel      context.CancelFunc
 	PublisherID string
+	buffer      *buffer.RTPBuffer
 }
 
 // NewSimulcastRouter creates a SimulcastRouter with a cancellable context
 // derived from parent. pubPC is stored for future PLI forwarding.
-func NewSimulcastRouter(parent context.Context, publisherID string, pubPC *webrtc.PeerConnection) *SimulcastRouter {
+// bufferSize is the number of slots in the RTP ring buffer.
+func NewSimulcastRouter(parent context.Context, publisherID string, pubPC *webrtc.PeerConnection, bufferSize int) *SimulcastRouter {
 	ctx, cancel := context.WithCancel(parent)
 	return &SimulcastRouter{
 		layerTable:  track.NewLayerTable(),
@@ -49,6 +52,7 @@ func NewSimulcastRouter(parent context.Context, publisherID string, pubPC *webrt
 		ctx:         ctx,
 		cancel:      cancel,
 		PublisherID: publisherID,
+		buffer:      buffer.NewRTPBuffer(bufferSize),
 	}
 }
 
@@ -87,12 +91,15 @@ func (sr *SimulcastRouter) TrackLocal() *webrtc.TrackLocalStaticRTP {
 }
 
 // AddSender registers a subscriber's local track under peerID.
+// A Rewriter and SeqMap are created automatically for each sender.
 func (sr *SimulcastRouter) AddSender(peerID string, t *webrtc.TrackLocalStaticRTP) {
 	sr.mu.Lock()
 	defer sr.mu.Unlock()
+	size := sr.buffer.Size()
 	sr.senders[peerID] = &senderEntry{
 		track:    t,
 		rewriter: NewRewriter(0),
+		seqMap:   buffer.NewSeqMap(size),
 	}
 }
 
@@ -109,6 +116,21 @@ func (sr *SimulcastRouter) SetTargetLayer(l track.Layer) {
 	sr.mu.Lock()
 	defer sr.mu.Unlock()
 	sr.targetLayer = l
+}
+
+// HandleNACK processes a NACK RTCP packet for the given subscriber peerID.
+// Returns the number of packets retransmitted.
+func (sr *SimulcastRouter) HandleNACK(peerID string, nack *rtcp.TransportLayerNack) int {
+	sr.mu.RLock()
+	entry, ok := sr.senders[peerID]
+	sr.mu.RUnlock()
+	if !ok {
+		return 0
+	}
+	handler := buffer.NewNACKHandler(sr.buffer, entry.seqMap, 1000)
+	return handler.HandleNACK(nack, func(pkt *rtp.Packet) error {
+		return entry.track.WriteRTP(pkt)
+	})
 }
 
 // ForwardPackets reads RTP packets from remote and forwards them to all
@@ -149,6 +171,7 @@ func (sr *SimulcastRouter) ForwardPackets(remote *webrtc.TrackRemote) {
 			continue
 		}
 
+		sr.buffer.Store(&pkt)
 		sr.writeRTPPacket(&pkt)
 	}
 }
@@ -160,7 +183,9 @@ func (sr *SimulcastRouter) writeRTPPacket(original *rtp.Packet) {
 	defer sr.mu.RUnlock()
 	for peerID, entry := range sr.senders {
 		clone := *original
+		originalSeq := clone.Header.SequenceNumber
 		entry.rewriter.Rewrite(&clone)
+		entry.seqMap.Record(originalSeq, clone.Header.SequenceNumber)
 		if err := entry.track.WriteRTP(&clone); err != nil && !errors.Is(err, io.ErrClosedPipe) {
 			slog.Warn("simulcast: failed to write RTP", "peerID", peerID, "error", err)
 		}

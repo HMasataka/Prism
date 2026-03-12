@@ -57,6 +57,11 @@ func (b *RTPBuffer) Get(seqNum uint16) (*rtp.Packet, bool) {
 	return pkt, true
 }
 
+// Size returns the number of slots in the ring buffer.
+func (b *RTPBuffer) Size() int {
+	return b.size
+}
+
 // GetRange returns a slice of packets for the requested sequence numbers.
 // Missing or overwritten packets are silently omitted from the result.
 func (b *RTPBuffer) GetRange(seqNums []uint16) []*rtp.Packet {

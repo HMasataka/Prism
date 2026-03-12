@@ -9,7 +9,7 @@ import (
 
 // TestNewSimulcastRouter verifies basic construction and defaults.
 func TestNewSimulcastRouter(t *testing.T) {
-	sr := NewSimulcastRouter(context.Background(), "pub1", nil)
+	sr := NewSimulcastRouter(context.Background(), "pub1", nil, 512)
 	if sr == nil {
 		t.Fatal("NewSimulcastRouter returned nil")
 	}
@@ -28,7 +28,7 @@ func TestNewSimulcastRouter(t *testing.T) {
 // TestSimulcastRouter_SetTargetLayer verifies that SetTargetLayer is
 // reflected in subsequent reads of targetLayer.
 func TestSimulcastRouter_SetTargetLayer(t *testing.T) {
-	sr := NewSimulcastRouter(context.Background(), "pub1", nil)
+	sr := NewSimulcastRouter(context.Background(), "pub1", nil, 512)
 	sr.SetTargetLayer(track.LayerLow)
 
 	sr.mu.RLock()
@@ -42,7 +42,7 @@ func TestSimulcastRouter_SetTargetLayer(t *testing.T) {
 
 // TestSimulcastRouter_AddSenderRemoveSender ensures sender map bookkeeping.
 func TestSimulcastRouter_AddSenderRemoveSender(t *testing.T) {
-	sr := NewSimulcastRouter(context.Background(), "pub1", nil)
+	sr := NewSimulcastRouter(context.Background(), "pub1", nil, 512)
 
 	sr.AddSender("peer-a", nil) // nil track is fine for map presence test
 	sr.mu.RLock()
@@ -63,7 +63,7 @@ func TestSimulcastRouter_AddSenderRemoveSender(t *testing.T) {
 
 // TestSimulcastRouter_Close verifies that Close cancels the internal context.
 func TestSimulcastRouter_Close(t *testing.T) {
-	sr := NewSimulcastRouter(context.Background(), "pub1", nil)
+	sr := NewSimulcastRouter(context.Background(), "pub1", nil, 512)
 	sr.Close()
 	select {
 	case <-sr.ctx.Done():

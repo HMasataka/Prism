@@ -7,12 +7,19 @@ import (
 	"log/slog"
 	"sync"
 
+	rtcphandler "github.com/HMasataka/Prism/internal/rtcp"
 	"github.com/HMasataka/Prism/internal/signaling"
 	"github.com/HMasataka/Prism/internal/track"
 	"github.com/HMasataka/Prism/pkg/config"
 	"github.com/pion/interceptor"
+	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
 )
+
+// nackRouter is the common interface for Router and SimulcastRouter NACK handling.
+type nackRouter interface {
+	HandleNACK(peerID string, nack *rtcp.TransportLayerNack) int
+}
 
 // Room represents a single conference room.
 // It manages Peers and Routers and owns the shared webrtc.API instance.
@@ -22,6 +29,7 @@ type Room struct {
 	peers            map[string]*Peer
 	routers          map[string]*Router          // trackID -> Router
 	simulcastRouters map[string]*SimulcastRouter // streamID -> SimulcastRouter
+	rtcpHandlers     map[string]*rtcphandler.Handler // publisherPeerID -> Handler
 	ctx              context.Context
 	cancel           context.CancelFunc
 	api              *webrtc.API
@@ -131,6 +139,7 @@ func NewRoom(id string, cfg *config.ServerConfig, parentCtx context.Context) (*R
 		peers:            make(map[string]*Peer),
 		routers:          make(map[string]*Router),
 		simulcastRouters: make(map[string]*SimulcastRouter),
+		rtcpHandlers:     make(map[string]*rtcphandler.Handler),
 		ctx:              ctx,
 		cancel:           cancel,
 		api:              api,
@@ -335,19 +344,37 @@ func (r *Room) SubscribeExistingTracks(peer *Peer) error {
 	}
 
 	for _, e := range entries {
-		if _, err := peer.SubscriberPC.AddTrack(e.trackLocal); err != nil {
+		sender, err := peer.SubscriberPC.AddTrack(e.trackLocal)
+		if err != nil {
 			slog.Error("SubscribeExistingTracks: failed to add track", "peerID", peer.ID, "error", err)
 			continue
 		}
 		e.router.AddSender(peer.ID, e.trackLocal)
+		pubID := e.router.PublisherID
+		r.mu.RLock()
+		pubPeer := r.peers[pubID]
+		r.mu.RUnlock()
+		if pubPeer != nil {
+			rtcpHandler := r.rtcpHandlerForPeer(pubID, pubPeer.PublisherPC)
+			go readSubscriberRTCP(sender, e.router, rtcpHandler, peer.ID)
+		}
 	}
 
 	for _, e := range srEntries {
-		if _, err := peer.SubscriberPC.AddTrack(e.trackLocal); err != nil {
+		sender, err := peer.SubscriberPC.AddTrack(e.trackLocal)
+		if err != nil {
 			slog.Error("SubscribeExistingTracks: failed to add simulcast track", "peerID", peer.ID, "error", err)
 			continue
 		}
 		e.sr.AddSender(peer.ID, e.trackLocal)
+		pubID := e.sr.PublisherID
+		r.mu.RLock()
+		pubPeer := r.peers[pubID]
+		r.mu.RUnlock()
+		if pubPeer != nil {
+			rtcpHandler := r.rtcpHandlerForPeer(pubID, pubPeer.PublisherPC)
+			go readSubscriberRTCP(sender, e.sr, rtcpHandler, peer.ID)
+		}
 	}
 
 	offer, err := peer.SubscriberPC.CreateOffer(nil)
@@ -377,6 +404,40 @@ func (r *Room) SubscribeExistingTracks(peer *Peer) error {
 	return nil
 }
 
+// readSubscriberRTCP reads RTCP packets from a subscriber's RTPSender and
+// dispatches NACK, PLI, and FIR to the appropriate handlers.
+func readSubscriberRTCP(sender *webrtc.RTPSender, router nackRouter, handler *rtcphandler.Handler, peerID string) {
+	for {
+		packets, _, err := sender.ReadRTCP()
+		if err != nil {
+			return
+		}
+		for _, pkt := range packets {
+			switch p := pkt.(type) {
+			case *rtcp.TransportLayerNack:
+				router.HandleNACK(peerID, p)
+			case *rtcp.PictureLossIndication:
+				handler.ForwardPLI(p.MediaSSRC)
+			case *rtcp.FullIntraRequest:
+				handler.ForwardFIR(p)
+			}
+		}
+	}
+}
+
+// rtcpHandlerForPeer returns (or creates) the RTCP Handler for the given
+// publisher peer, using the publisher's PeerConnection.
+func (r *Room) rtcpHandlerForPeer(peerID string, pubPC *webrtc.PeerConnection) *rtcphandler.Handler {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if h, ok := r.rtcpHandlers[peerID]; ok {
+		return h
+	}
+	h := rtcphandler.NewHandler(r.cfg.RTCP.PLIThrottleInterval, pubPC)
+	r.rtcpHandlers[peerID] = h
+	return h
+}
+
 // SetupOnTrack registers the OnTrack callback on the Peer's Publisher PC.
 // When a track arrives it creates a Router (non-simulcast) or SimulcastRouter
 // (simulcast, detected by non-empty RID), adds senders to all other Peers,
@@ -399,12 +460,14 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 				return
 			}
 
-			router := NewRouter(r.ctx, peer.ID)
+			router := NewRouter(r.ctx, peer.ID, r.cfg.Buffer.Size)
 			router.SetTrackLocal(trackLocal)
 			r.mu.Lock()
 			r.routers[trackID] = router
 			r.mu.Unlock()
 			slog.Info("router created", "roomID", r.ID, "trackID", trackID)
+
+			rtcpHandler := r.rtcpHandlerForPeer(peer.ID, peer.PublisherPC)
 
 			r.mu.RLock()
 			otherPeers := make([]*Peer, 0, len(r.peers))
@@ -416,11 +479,13 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 			r.mu.RUnlock()
 
 			for _, other := range otherPeers {
-				if _, err := other.SubscriberPC.AddTrack(trackLocal); err != nil {
+				sender, err := other.SubscriberPC.AddTrack(trackLocal)
+				if err != nil {
 					slog.Error("failed to add track to subscriber PC", "peerID", other.ID, "error", err)
 					continue
 				}
 				router.AddSender(other.ID, trackLocal)
+				go readSubscriberRTCP(sender, router, rtcpHandler, other.ID)
 
 				offer, err := other.SubscriberPC.CreateOffer(nil)
 				if err != nil {
@@ -459,7 +524,7 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 		sr, exists := r.simulcastRouters[streamID]
 		if !exists {
 			// First RID for this stream: create SimulcastRouter and distribute to subscribers.
-			sr = NewSimulcastRouter(r.ctx, peer.ID, peer.PublisherPC)
+			sr = NewSimulcastRouter(r.ctx, peer.ID, peer.PublisherPC, r.cfg.Buffer.Size)
 			trackLocal, err := webrtc.NewTrackLocalStaticRTP(
 				remote.Codec().RTPCodecCapability,
 				remote.ID(),
@@ -474,6 +539,8 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 			r.simulcastRouters[streamID] = sr
 			r.mu.Unlock()
 
+			rtcpHandler := r.rtcpHandlerForPeer(peer.ID, peer.PublisherPC)
+
 			r.mu.RLock()
 			otherPeers := make([]*Peer, 0, len(r.peers))
 			for id, p := range r.peers {
@@ -484,11 +551,13 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 			r.mu.RUnlock()
 
 			for _, other := range otherPeers {
-				if _, err := other.SubscriberPC.AddTrack(trackLocal); err != nil {
+				sender, err := other.SubscriberPC.AddTrack(trackLocal)
+				if err != nil {
 					slog.Error("failed to add simulcast track", "peerID", other.ID, "error", err)
 					continue
 				}
 				sr.AddSender(other.ID, trackLocal)
+				go readSubscriberRTCP(sender, sr, rtcpHandler, other.ID)
 
 				offer, err := other.SubscriberPC.CreateOffer(nil)
 				if err != nil {

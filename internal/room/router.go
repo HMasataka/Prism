@@ -7,15 +7,19 @@ import (
 	"log/slog"
 	"sync"
 
+	"github.com/HMasataka/Prism/internal/buffer"
+	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 )
 
 // senderEntry holds a subscriber's local track together with its per-sender
-// Rewriter that keeps SequenceNumber and Timestamp continuous.
+// Rewriter that keeps SequenceNumber and Timestamp continuous, and a SeqMap
+// that enables NACK reverse-lookup from rewritten to original sequence numbers.
 type senderEntry struct {
 	track    *webrtc.TrackLocalStaticRTP
 	rewriter *Rewriter
+	seqMap   *buffer.SeqMap
 }
 
 // Router performs fan-out RTP forwarding from a single publisher track to
@@ -27,16 +31,19 @@ type Router struct {
 	ctx         context.Context
 	cancel      context.CancelFunc
 	PublisherID string // peerID of the publisher that owns this Router
+	buffer      *buffer.RTPBuffer
 }
 
 // NewRouter creates a Router with a cancellable context derived from parent.
-func NewRouter(parent context.Context, publisherID string) *Router {
+// bufferSize is the number of slots in the RTP ring buffer.
+func NewRouter(parent context.Context, publisherID string, bufferSize int) *Router {
 	ctx, cancel := context.WithCancel(parent)
 	return &Router{
 		senders:     make(map[string]*senderEntry),
 		ctx:         ctx,
 		cancel:      cancel,
 		PublisherID: publisherID,
+		buffer:      buffer.NewRTPBuffer(bufferSize),
 	}
 }
 
@@ -56,13 +63,15 @@ func (r *Router) TrackLocal() *webrtc.TrackLocalStaticRTP {
 }
 
 // AddSender registers a subscriber's TrackLocalStaticRTP under peerID.
-// A Rewriter is created automatically for each sender.
+// A Rewriter and SeqMap are created automatically for each sender.
 func (r *Router) AddSender(peerID string, track *webrtc.TrackLocalStaticRTP) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	size := r.buffer.Size()
 	r.senders[peerID] = &senderEntry{
 		track:    track,
 		rewriter: NewRewriter(0),
+		seqMap:   buffer.NewSeqMap(size),
 	}
 }
 
@@ -71,6 +80,23 @@ func (r *Router) RemoveSender(peerID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.senders, peerID)
+}
+
+// HandleNACK processes a NACK RTCP packet for the given subscriber peerID.
+// It looks up the sender's SeqMap to reverse-map rewritten sequence numbers,
+// fetches the original packets from the buffer, and retransmits them.
+// Returns the number of packets retransmitted.
+func (r *Router) HandleNACK(peerID string, nack *rtcp.TransportLayerNack) int {
+	r.mu.RLock()
+	entry, ok := r.senders[peerID]
+	r.mu.RUnlock()
+	if !ok {
+		return 0
+	}
+	handler := buffer.NewNACKHandler(r.buffer, entry.seqMap, 1000)
+	return handler.HandleNACK(nack, func(pkt *rtp.Packet) error {
+		return entry.track.WriteRTP(pkt)
+	})
 }
 
 // writeRTPPacket fans out original to all registered senders. Each sender gets
@@ -82,7 +108,9 @@ func (r *Router) writeRTPPacket(original *rtp.Packet) {
 	for peerID, entry := range r.senders {
 		// Copy the header; payload slice is shared (read-only after this point).
 		clone := *original
+		originalSeq := clone.Header.SequenceNumber
 		entry.rewriter.Rewrite(&clone)
+		entry.seqMap.Record(originalSeq, clone.Header.SequenceNumber)
 		if err := entry.track.WriteRTP(&clone); err != nil && !errors.Is(err, io.ErrClosedPipe) {
 			slog.Warn("failed to write RTP", "peerID", peerID, "error", err)
 		}
@@ -108,6 +136,7 @@ func (r *Router) ForwardPackets(remote *webrtc.TrackRemote) {
 			slog.Warn("failed to unmarshal RTP packet", "error", err)
 			continue
 		}
+		r.buffer.Store(&pkt)
 		r.writeRTPPacket(&pkt)
 	}
 }
