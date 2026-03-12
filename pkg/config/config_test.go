@@ -76,6 +76,36 @@ func TestDefaultConfig_AllDefaults(t *testing.T) {
 	}
 }
 
+// TestDefaultConfig_Cascade verifies that DefaultConfig populates CascadeConfig
+// with the documented default values.
+func TestDefaultConfig_Cascade(t *testing.T) {
+	// Given/When: DefaultConfig is called.
+	cfg := config.DefaultConfig()
+	cascade := cfg.Cascade
+
+	tests := []struct {
+		name string
+		got  interface{}
+		want interface{}
+	}{
+		{"Cascade.Enabled", cascade.Enabled, false},
+		{"Cascade.HeartbeatInterval", cascade.HeartbeatInterval, 5 * time.Second},
+		{"Cascade.NodeTimeout", cascade.NodeTimeout, 15 * time.Second},
+		{"Cascade.ReconnectBackoff", cascade.ReconnectBackoff, 1 * time.Second},
+		{"Cascade.MaxReconnectBackoff", cascade.MaxReconnectBackoff, 30 * time.Second},
+	}
+
+	for _, tc := range tests {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			// Then: the value matches the expected default.
+			if tc.got != tc.want {
+				t.Errorf("%s: got %v, want %v", tc.name, tc.got, tc.want)
+			}
+		})
+	}
+}
+
 // TestDefaultConfig_BWE verifies that DefaultConfig populates BWEConfig with
 // the documented default values.
 func TestDefaultConfig_BWE(t *testing.T) {

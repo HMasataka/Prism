@@ -75,6 +75,28 @@ type RecordingConfig struct {
 	MaxConcurrent int
 }
 
+// CascadeConfig holds multi-node relay (cascade) configuration.
+// Enabled controls whether this node participates in cascade relay.
+// PeerURLs is the list of peer node URLs to connect to.
+// ListenAddr is the address on which this node accepts cascade connections.
+// SharedSecret is the shared HMAC secret used to authenticate peer nodes.
+// HeartbeatInterval is the interval between heartbeat messages (default 5s).
+// NodeTimeout is the duration after which an unresponsive peer is considered
+// dead (default 15s).
+// ReconnectBackoff is the initial back-off duration before reconnecting to a
+// lost peer (default 1s).
+// MaxReconnectBackoff is the upper bound for the exponential back-off (default 30s).
+type CascadeConfig struct {
+	Enabled             bool
+	PeerURLs            []string
+	ListenAddr          string
+	SharedSecret        string
+	HeartbeatInterval   time.Duration
+	NodeTimeout         time.Duration
+	ReconnectBackoff    time.Duration
+	MaxReconnectBackoff time.Duration
+}
+
 // BWEConfig holds Bandwidth Estimation (BWE) configuration.
 // Enabled controls whether BWE layer selection (LayerSelector + BitrateProbe)
 // is active for SimulcastRouters.
@@ -115,6 +137,7 @@ type ServerConfig struct {
 	BWE            BWEConfig
 	AudioMix       AudioMixConfig
 	Recording      RecordingConfig
+	Cascade        CascadeConfig
 	AllowedOrigins []string
 }
 
@@ -164,6 +187,13 @@ func DefaultConfig() ServerConfig {
 			MaxDuration:   2 * time.Hour,
 			MaxFileSize:   4 * 1024 * 1024 * 1024,
 			MaxConcurrent: 5,
+		},
+		Cascade: CascadeConfig{
+			Enabled:             false,
+			HeartbeatInterval:   5 * time.Second,
+			NodeTimeout:         15 * time.Second,
+			ReconnectBackoff:    1 * time.Second,
+			MaxReconnectBackoff: 30 * time.Second,
 		},
 		AllowedOrigins: []string{"localhost:*", "127.0.0.1:*"},
 	}
