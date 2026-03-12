@@ -1,0 +1,79 @@
+syntax = "proto3";
+
+package cascade.v1;
+
+option go_package = "github.com/HMasataka/Prism/api/proto/cascade/v1;cascadev1";
+
+// CascadeService provides bidirectional streaming for inter-node RTP relay.
+service CascadeService {
+  rpc Relay(stream CascadeMessage) returns (stream CascadeMessage);
+}
+
+// CascadeMessage is the top-level message for the cascade stream.
+message CascadeMessage {
+  oneof payload {
+    RTPPacket      rtp_packet      = 1;
+    RTCPFeedback   rtcp_feedback   = 2;
+    RoomSync       room_sync       = 3;
+    Heartbeat      heartbeat       = 4;
+  }
+}
+
+// RTPPacket carries a single RTP packet from a remote node.
+message RTPPacket {
+  string room_id          = 1;
+  string track_id         = 2;
+  string codec            = 3;
+  bytes  payload          = 4;
+  uint32 ssrc             = 5;
+  uint32 sequence_number  = 6;
+  uint32 timestamp        = 7;
+}
+
+// FeedbackType represents the type of RTCP feedback.
+enum FeedbackType {
+  FEEDBACK_TYPE_UNSPECIFIED = 0;
+  FEEDBACK_TYPE_PLI         = 1;
+  FEEDBACK_TYPE_FIR         = 2;
+}
+
+// RTCPFeedback carries RTCP feedback (PLI/FIR) from a subscriber to a publisher node.
+message RTCPFeedback {
+  string       room_id      = 1;
+  string       track_id     = 2;
+  FeedbackType feedback_type = 3;
+  uint32       media_ssrc   = 4;
+}
+
+// SyncType represents the type of room synchronization event.
+enum SyncType {
+  SYNC_TYPE_UNSPECIFIED  = 0;
+  SYNC_TYPE_FULL_STATE   = 1;
+  SYNC_TYPE_TRACK_ADDED  = 2;
+  SYNC_TYPE_TRACK_REMOVED = 3;
+  SYNC_TYPE_PEER_JOINED  = 4;
+  SYNC_TYPE_PEER_LEFT    = 5;
+}
+
+// TrackInfo describes a single media track in a room.
+message TrackInfo {
+  string track_id  = 1;
+  string stream_id = 2;
+  string codec     = 3;
+  string peer_id   = 4;
+  bool   simulcast = 5;
+}
+
+// RoomSync carries room state synchronization information.
+message RoomSync {
+  string            room_id   = 1;
+  SyncType          sync_type = 2;
+  repeated TrackInfo tracks   = 3;
+  string            peer_id   = 4;
+}
+
+// Heartbeat is sent periodically to indicate that a node is alive.
+message Heartbeat {
+  string node_id   = 1;
+  int64  timestamp = 2;
+}
