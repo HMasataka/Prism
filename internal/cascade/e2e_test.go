@@ -44,22 +44,30 @@ func startTwoNodes(t *testing.T) (nodeA, nodeB *e2eNode) {
 	addrA := pickFreeAddr(t)
 	addrB := pickFreeAddr(t)
 
+	const testSecret = "e2e-test-shared-secret"
+
 	cfgA := config.DefaultConfig()
 	cfgA.Cascade = config.CascadeConfig{
-		Enabled:           true,
-		ListenAddr:        addrA,
-		PeerURLs:          []string{addrB},
-		HeartbeatInterval: 50 * time.Millisecond,
-		NodeTimeout:       500 * time.Millisecond,
+		Enabled:             true,
+		ListenAddr:          addrA,
+		PeerURLs:            []string{addrB},
+		SharedSecret:        testSecret,
+		HeartbeatInterval:   50 * time.Millisecond,
+		NodeTimeout:         500 * time.Millisecond,
+		ReconnectBackoff:    50 * time.Millisecond,
+		MaxReconnectBackoff: 500 * time.Millisecond,
 	}
 
 	cfgB := config.DefaultConfig()
 	cfgB.Cascade = config.CascadeConfig{
-		Enabled:           true,
-		ListenAddr:        addrB,
-		PeerURLs:          []string{addrA},
-		HeartbeatInterval: 50 * time.Millisecond,
-		NodeTimeout:       500 * time.Millisecond,
+		Enabled:             true,
+		ListenAddr:          addrB,
+		PeerURLs:            []string{addrA},
+		SharedSecret:        testSecret,
+		HeartbeatInterval:   50 * time.Millisecond,
+		NodeTimeout:         500 * time.Millisecond,
+		ReconnectBackoff:    50 * time.Millisecond,
+		MaxReconnectBackoff: 500 * time.Millisecond,
 	}
 
 	rmA := room.NewRoomManager(&cfgA)

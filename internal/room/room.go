@@ -80,7 +80,7 @@ type Room struct {
 	routers          map[string]*Router          // trackID -> Router
 	simulcastRouters map[string]*SimulcastRouter // streamID -> SimulcastRouter
 	rtcpHandlers     map[string]*rtcphandler.Handler // publisherPeerID -> Handler
-	remoteRouters    map[string]RemoteRouter     // "nodeID:trackID" -> RemoteRouter
+	remoteRouters    map[string]RemoteRouter     // trackID -> RemoteRouter
 	cascadeNotifier  CascadeNotifier
 	ctx              context.Context
 	cancel           context.CancelFunc
@@ -466,8 +466,13 @@ func (r *Room) RemovePeer(peerID string) {
 		}
 	}
 
+	// Snapshot the cascade notifier under the lock so we can call it after
+	// releasing the lock (avoid calling external code while holding r.mu).
+	cn := r.cascadeNotifier
+
 	// Remove this peer's sender from all routers and close any routers
 	// owned by the departing peer (publisher departure).
+	var removedTrackIDs []string
 	for trackID, router := range r.routers {
 		router.RemoveSender(peerID)
 		slog.Debug("sender removed from router", "trackID", trackID, "peerID", peerID)
@@ -475,11 +480,15 @@ func (r *Room) RemovePeer(peerID string) {
 			router.Close()
 			delete(r.routers, trackID)
 			slog.Debug("router closed and removed", "trackID", trackID, "peerID", peerID)
+			if cn != nil {
+				removedTrackIDs = append(removedTrackIDs, trackID)
+			}
 		}
 	}
 
 	// Remove this peer's sender from all simulcast routers and close any
 	// simulcast routers owned by the departing peer (publisher departure).
+	var removedStreamIDs []string
 	for streamID, sr := range r.simulcastRouters {
 		sr.RemoveSender(peerID)
 		slog.Debug("sender removed from simulcast router", "streamID", streamID, "peerID", peerID)
@@ -487,6 +496,9 @@ func (r *Room) RemovePeer(peerID string) {
 			sr.Close()
 			delete(r.simulcastRouters, streamID)
 			slog.Debug("simulcast router closed and removed", "streamID", streamID, "peerID", peerID)
+			if cn != nil {
+				removedStreamIDs = append(removedStreamIDs, streamID)
+			}
 		}
 	}
 
@@ -502,6 +514,17 @@ func (r *Room) RemovePeer(peerID string) {
 		r.cancel()
 	}
 	r.mu.Unlock()
+
+	// Notify remote cascade nodes about removed tracks (outside the lock to
+	// avoid holding r.mu while calling external code).
+	if cn != nil {
+		for _, trackID := range removedTrackIDs {
+			cn.BroadcastTrackRemoved(r.ID, trackID)
+		}
+		for _, streamID := range removedStreamIDs {
+			cn.BroadcastTrackRemoved(r.ID, streamID)
+		}
+	}
 
 	// If this was the last peer and the room is recording, stop the recording
 	// to finalize files before the room context is cancelled.
@@ -520,6 +543,27 @@ func (r *Room) RemovePeer(peerID string) {
 	}
 }
 
+// ForwardPLIToPublisher sends a PLI to the publisher of the local Router
+// identified by trackID. It is called by CascadeManager when a remote
+// subscriber requests a keyframe via RTCP feedback.
+func (r *Room) ForwardPLIToPublisher(trackID string) {
+	r.mu.RLock()
+	router, ok := r.routers[trackID]
+	r.mu.RUnlock()
+	if !ok {
+		return
+	}
+	pubID := router.PublisherID
+	r.mu.RLock()
+	pubPeer := r.peers[pubID]
+	r.mu.RUnlock()
+	if pubPeer == nil {
+		return
+	}
+	h := r.rtcpHandlerForPeer(pubID, pubPeer.PublisherPC)
+	h.ForwardPLI(router.LastSSRC())
+}
+
 // SetCascadeNotifier sets the CascadeNotifier on this room. It should be called
 // before any peers join. Safe to call with nil to disable cascade notification.
 func (r *Room) SetCascadeNotifier(n CascadeNotifier) {
@@ -528,7 +572,7 @@ func (r *Room) SetCascadeNotifier(n CascadeNotifier) {
 	r.cascadeNotifier = n
 }
 
-// AddRemoteRouter registers a RemoteRouter under the given key ("nodeID:trackID").
+// AddRemoteRouter registers a RemoteRouter under the given key (trackID).
 // It is called by the CascadeManager when a remote track is announced.
 // The method also adds the remote track to all current subscribers and sends
 // an SDP renegotiation offer to each of them.

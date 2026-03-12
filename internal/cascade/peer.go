@@ -20,6 +20,7 @@ const sendChSize = 256
 // messages to registered callbacks.
 type CascadePeer struct {
 	nodeAddr   string
+	nodeID     string
 	cfg        *config.CascadeConfig
 	conn       *grpc.ClientConn
 	stream     cascadev1.CascadeService_RelayClient
@@ -52,9 +53,6 @@ func NewCascadePeer(nodeAddr string, cfg *config.CascadeConfig) *CascadePeer {
 func (p *CascadePeer) Connect(ctx context.Context, creds credentials.PerRPCCredentials) error {
 	dialOpts := []grpc.DialOption{
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-	}
-	if creds != nil {
-		dialOpts = append(dialOpts, grpc.WithPerRPCCredentials(creds))
 	}
 	return p.ConnectWithOptions(ctx, creds, dialOpts...)
 }
@@ -165,6 +163,11 @@ func (p *CascadePeer) writeLoop(ctx context.Context) {
 	}
 }
 
+// SetNodeID sets the node ID that will be included in outbound Heartbeat messages.
+func (p *CascadePeer) SetNodeID(nodeID string) {
+	p.nodeID = nodeID
+}
+
 // StartHeartbeat launches a goroutine that sends a Heartbeat message to the
 // remote node at the given interval. It stops when ctx is cancelled.
 func (p *CascadePeer) StartHeartbeat(ctx context.Context, interval time.Duration) {
@@ -179,6 +182,7 @@ func (p *CascadePeer) StartHeartbeat(ctx context.Context, interval time.Duration
 				msg := &cascadev1.CascadeMessage{
 					Payload: &cascadev1.CascadeMessage_Heartbeat{
 						Heartbeat: &cascadev1.Heartbeat{
+							NodeId:    p.nodeID,
 							Timestamp: time.Now().UnixNano(),
 						},
 					},

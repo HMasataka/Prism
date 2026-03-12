@@ -102,6 +102,14 @@ func (r *Router) TrackLocal() *webrtc.TrackLocalStaticRTP {
 	return r.trackLocal
 }
 
+// LastSSRC returns the most recently observed SSRC from the publisher track.
+// Returns 0 if no packet has been forwarded yet.
+func (r *Router) LastSSRC() uint32 {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.lastSSRC
+}
+
 // CodecMimeType returns the MIME type of the codec used by this Router's track.
 // Returns an empty string if the track has not been set yet.
 func (r *Router) CodecMimeType() string {

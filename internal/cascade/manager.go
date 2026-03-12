@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"sync"
+	"time"
 
 	cascadev1 "github.com/HMasataka/Prism/api/proto/cascade/v1"
 	"github.com/HMasataka/Prism/internal/room"
@@ -60,9 +61,14 @@ func NewCascadeManager(cfg *config.CascadeConfig, rm RoomManagerIface) *CascadeM
 
 // Start launches the cascade gRPC server on cfg.ListenAddr and initiates
 // outbound connections to all addresses in cfg.PeerURLs.
-// It returns an error if the gRPC listener cannot be created.
+// It returns an error if SharedSecret is not configured, or if the gRPC
+// listener cannot be created.
 // Outbound peer connections are attempted asynchronously.
 func (m *CascadeManager) Start(ctx context.Context) error {
+	if m.cfg.SharedSecret == "" {
+		return fmt.Errorf("cascade: SharedSecret must be configured when cascade is enabled")
+	}
+
 	if m.cfg.ListenAddr != "" {
 		lis, err := net.Listen("tcp", m.cfg.ListenAddr)
 		if err != nil {
@@ -91,7 +97,7 @@ func (m *CascadeManager) Start(ctx context.Context) error {
 	return nil
 }
 
-// Stop closes all CascadePeer connections and gracefully stops the gRPC server.
+// Stop closes all CascadePeer connections and forcefully stops the gRPC server.
 func (m *CascadeManager) Stop() {
 	m.cancel()
 
@@ -111,22 +117,38 @@ func (m *CascadeManager) Stop() {
 	}
 }
 
-// connectPeer dials addr and registers a CascadePeer. Called in a goroutine.
+// connectPeer dials addr with exponential backoff retries. Called in a goroutine.
+// It stops retrying when m.ctx is cancelled.
 func (m *CascadeManager) connectPeer(addr string) {
-	var creds credentials.PerRPCCredentials
-	if m.cfg.SharedSecret != "" {
-		creds = &CascadeCredentials{Secret: m.cfg.SharedSecret}
+	backoff := m.cfg.ReconnectBackoff
+	for {
+		err := m.attemptConnect(addr)
+		if err == nil {
+			return
+		}
+		slog.Warn("cascade: peer connection failed, retrying", "addr", addr, "backoff", backoff, "error", err)
+		select {
+		case <-m.ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, m.cfg.MaxReconnectBackoff)
 	}
+}
+
+// attemptConnect performs a single connection attempt to addr.
+func (m *CascadeManager) attemptConnect(addr string) error {
+	creds := credentials.PerRPCCredentials(&CascadeCredentials{Secret: m.cfg.SharedSecret})
 
 	peer := NewCascadePeer(addr, m.cfg)
+	peer.SetNodeID(m.nodeID)
 	peer.OnRTPPacket = m.handleRTPPacket
 	peer.OnRTCPFeedback = m.handleRTCPFeedback
 	peer.OnRoomSync = func(sync *cascadev1.RoomSync) { m.handleRoomSync(peer, sync) }
 	peer.OnHeartbeat = m.handleHeartbeat
 
 	if err := peer.Connect(m.ctx, creds); err != nil {
-		slog.Warn("cascade: failed to connect to peer", "addr", addr, "error", err)
-		return
+		return err
 	}
 
 	peer.StartHeartbeat(m.ctx, m.cfg.HeartbeatInterval)
@@ -136,6 +158,7 @@ func (m *CascadeManager) connectPeer(addr string) {
 	m.mu.Unlock()
 
 	slog.Info("cascade peer connected", "addr", addr)
+	return nil
 }
 
 // Relay implements cascadev1.CascadeServiceServer. It is called for each
@@ -187,12 +210,19 @@ func (m *CascadeManager) handleRTPPacket(pkt *cascadev1.RTPPacket) {
 	})
 }
 
-// handleRTCPFeedback handles PLI/FIR feedback from a remote subscriber.
+// handleRTCPFeedback handles PLI/FIR feedback from a remote subscriber by
+// forwarding it to the local publisher that owns the track.
 func (m *CascadeManager) handleRTCPFeedback(fb *cascadev1.RTCPFeedback) {
 	slog.Debug("cascade: received RTCP feedback",
 		"roomID", fb.GetRoomId(),
 		"trackID", fb.GetTrackId(),
 		"type", fb.GetFeedbackType())
+
+	r, ok := m.roomManager.FindRoom(fb.GetRoomId())
+	if !ok || r == nil {
+		return
+	}
+	r.ForwardPLIToPublisher(fb.GetTrackId())
 }
 
 // handleRoomSync processes room synchronization events from a remote node.
@@ -262,9 +292,20 @@ func (m *CascadeManager) handleRoomSync(peer *CascadePeer, sync *cascadev1.RoomS
 // addRemoteTrack creates a RelayRouter for the given TrackInfo and registers it
 // on the room.
 func (m *CascadeManager) addRemoteTrack(r *room.Room, ti *cascadev1.TrackInfo) {
-	codec := mimeTypeFromCodec(ti.GetCodec())
+	codec := ti.GetCodec()
 	rr := NewRelayRouter(m.ctx, r.ID, ti.GetTrackId(), ti.GetPeerId())
 	rr.SetTrackLocal(webrtc.RTPCodecCapability{MimeType: codec, ClockRate: clockRateForCodec(codec)})
+	rr.SetPLIForwarder(func(trackID string) {
+		m.broadcast(&cascadev1.CascadeMessage{
+			Payload: &cascadev1.CascadeMessage_RtcpFeedback{
+				RtcpFeedback: &cascadev1.RTCPFeedback{
+					RoomId:       r.ID,
+					TrackId:      trackID,
+					FeedbackType: cascadev1.FeedbackType_FEEDBACK_TYPE_PLI,
+				},
+			},
+		})
+	})
 	r.AddRemoteRouter(ti.GetTrackId(), rr)
 }
 
@@ -354,13 +395,6 @@ func (m *CascadeManager) broadcast(msg *cascadev1.CascadeMessage) {
 	for _, p := range peers {
 		p.Send(msg)
 	}
-}
-
-// mimeTypeFromCodec normalizes a codec string to a standard MIME type.
-// The proto TrackInfo.Codec field already stores the MIME type, so we return
-// it as-is. The switch below is a no-op passthrough kept for documentation.
-func mimeTypeFromCodec(codec string) string {
-	return codec
 }
 
 // clockRateForCodec returns the RTP clock rate for common codec MIME types.
