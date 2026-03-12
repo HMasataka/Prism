@@ -96,9 +96,9 @@ prism/
 **ゴール**: VP9 ペイロードデスクリプタから SID/TID を抽出し、D ビット依存関係追跡付きでレイヤーフィルタリングする
 **完動品としての価値**: VP9 SVC を使った帯域適応が動作する
 
-- [ ] VP9 SVC フィルタ: `internal/codec/vp9/svc.go`（SVCFilter: SID/TID フィルタリング、D ビット依存関係追跡、最大 S3T3 サポート、超過構成リジェクト）、Sender に SVCFilter 統合（VP9 トラック時に自動適用）、シグナリング拡張（maxSpatialLayer, maxTemporalLayer 指定）
-- [ ] キーフレーム処理: キーフレーム未到着ケースの処理（PLI 送信 + 現行レイヤー維持）
-- [ ] E2E テスト: `e2e/svc_test.go`（指定 SID/TID のみ転送、D ビット考慮のフィルタリング、レイヤー変更）。テストマトリクス #8, #9 が通過すること
+- [x] VP9 SVC フィルタ: `internal/codec/vp9/svc.go`（SVCFilter: SID/TID フィルタリング、D ビット依存関係追跡、最大 S3T3 サポート、超過構成リジェクト）、Sender に SVCFilter 統合（VP9 トラック時に自動適用）、シグナリング拡張（maxSpatialLayer, maxTemporalLayer 指定）
+- [x] キーフレーム処理: キーフレーム未到着ケースの処理（PLI 送信 + 現行レイヤー維持）
+- [x] E2E テスト: `e2e/svc_test.go`（指定 SID/TID のみ転送、D ビット考慮のフィルタリング、レイヤー変更）。テストマトリクス #8, #9 が通過すること
 
 ## v0.8 — JWT 認証 + セキュリティ強化
 
