@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	grpcserver "github.com/HMasataka/Prism/internal/grpc"
 	"github.com/HMasataka/Prism/internal/room"
 	"github.com/HMasataka/Prism/internal/server"
 	"github.com/HMasataka/Prism/pkg/config"
@@ -42,10 +43,43 @@ func main() {
 	roomManager := room.NewRoomManager(&cfg)
 	srv := server.NewServer(&cfg, roomManager)
 
+	errCh := make(chan error, 2)
+
 	slog.Info("starting prism server", "addr", cfg.Addr)
-	if err := srv.Start(ctx); err != nil {
-		slog.Error("server error", "error", err)
-		os.Exit(1)
+	go func() {
+		if err := srv.Start(ctx); err != nil {
+			errCh <- err
+		} else {
+			errCh <- nil
+		}
+	}()
+
+	if cfg.GRPCAddr != "" {
+		grpcSrv := grpcserver.NewGRPCServer(&cfg, roomManager)
+		slog.Info("starting gRPC server", "addr", cfg.GRPCAddr)
+		go func() {
+			if err := grpcSrv.Start(ctx); err != nil {
+				errCh <- err
+			} else {
+				errCh <- nil
+			}
+		}()
+
+		// Wait for either server to finish or an error.
+		if err := <-errCh; err != nil {
+			slog.Error("server error", "error", err)
+			stop()
+		}
+		// Wait for the second server to finish.
+		if err := <-errCh; err != nil {
+			slog.Error("server error", "error", err)
+		}
+	} else {
+		if err := <-errCh; err != nil {
+			slog.Error("server error", "error", err)
+			os.Exit(1)
+		}
 	}
+
 	slog.Info("server stopped")
 }
