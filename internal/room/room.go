@@ -7,10 +7,11 @@ import (
 	"log/slog"
 	"sync"
 
+	"github.com/HMasataka/Prism/internal/codec/av1"
+	"github.com/HMasataka/Prism/internal/codec/vp9"
 	rtcphandler "github.com/HMasataka/Prism/internal/rtcp"
 	"github.com/HMasataka/Prism/internal/signaling"
 	"github.com/HMasataka/Prism/internal/track"
-	"github.com/HMasataka/Prism/internal/codec/vp9"
 	"github.com/HMasataka/Prism/pkg/config"
 	"github.com/pion/interceptor"
 	"github.com/pion/rtcp"
@@ -20,6 +21,11 @@ import (
 // nackRouter is the common interface for Router and SimulcastRouter NACK handling.
 type nackRouter interface {
 	HandleNACK(peerID string, nack *rtcp.TransportLayerNack) int
+}
+
+// svcTargetSetter is implemented by any SVC filter that supports layer targeting.
+type svcTargetSetter interface {
+	SetTargetLayers(maxSpatial, maxTemporal uint8) error
 }
 
 // Room represents a single conference room.
@@ -321,7 +327,7 @@ func (r *Room) SwitchLayer(trackID string, layer track.Layer) error {
 	return sr.SwitchLayer(layer)
 }
 
-// SetSVCTarget changes the SVC layer target for the given VP9 track.
+// SetSVCTarget changes the SVC layer target for the given track.
 // It returns an error if the track is not found or does not have an SVCFilter set.
 func (r *Room) SetSVCTarget(trackID string, maxSpatial, maxTemporal uint8) error {
 	r.mu.RLock()
@@ -333,11 +339,11 @@ func (r *Room) SetSVCTarget(trackID string, maxSpatial, maxTemporal uint8) error
 	router.mu.RLock()
 	f := router.filter
 	router.mu.RUnlock()
-	svcFilter, ok := f.(*vp9.SVCFilter)
+	setter, ok := f.(svcTargetSetter)
 	if !ok {
 		return fmt.Errorf("track %q does not have an SVCFilter", trackID)
 	}
-	return svcFilter.SetTargetLayers(maxSpatial, maxTemporal)
+	return setter.SetTargetLayers(maxSpatial, maxTemporal)
 }
 
 // SubscribeExistingTracks adds all currently active tracks (from other peers)
@@ -523,10 +529,20 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 
 			rtcpHandler := r.rtcpHandlerForPeer(peer.ID, peer.PublisherPC)
 
-			if remote.Codec().RTPCodecCapability.MimeType == webrtc.MimeTypeVP9 {
+			switch remote.Codec().RTPCodecCapability.MimeType {
+			case webrtc.MimeTypeVP9:
 				svcFilter, err := vp9.NewSVCFilter(2, 2)
 				if err != nil {
 					slog.Error("failed to create SVCFilter", "error", err)
+				} else {
+					router.SetFilter(svcFilter, func(ssrc uint32) {
+						rtcpHandler.ForwardPLI(ssrc)
+					})
+				}
+			case webrtc.MimeTypeAV1:
+				svcFilter, err := av1.NewSVCFilter(2, 2)
+				if err != nil {
+					slog.Error("failed to create AV1 SVCFilter", "error", err)
 				} else {
 					router.SetFilter(svcFilter, func(ssrc uint32) {
 						rtcpHandler.ForwardPLI(ssrc)
