@@ -177,6 +177,129 @@ func TestCandidatePayload_MarshalUnmarshal(t *testing.T) {
 	}
 }
 
+// TestJoinResponsePayload_MarshalUnmarshal verifies that JoinResponsePayload
+// round-trips through JSON correctly for both STUN (no credentials) and TURN
+// (with credentials) server configurations.
+func TestJoinResponsePayload_MarshalUnmarshal(t *testing.T) {
+	tests := []struct {
+		name    string
+		payload signaling.JoinResponsePayload
+	}{
+		{
+			name: "STUN only (no credentials)",
+			payload: signaling.JoinResponsePayload{
+				PeerID: "peer-abc",
+				ICEServers: []signaling.ICEServerPayload{
+					{
+						URLs: []string{"stun:stun.example.com:3478"},
+					},
+				},
+			},
+		},
+		{
+			name: "TURN with credentials",
+			payload: signaling.JoinResponsePayload{
+				PeerID: "peer-xyz",
+				ICEServers: []signaling.ICEServerPayload{
+					{
+						URLs:       []string{"turn:turn.example.com:3478"},
+						Username:   "user1",
+						Credential: "secret",
+					},
+				},
+			},
+		},
+		{
+			name: "mixed STUN and TURN",
+			payload: signaling.JoinResponsePayload{
+				PeerID: "peer-mix",
+				ICEServers: []signaling.ICEServerPayload{
+					{
+						URLs: []string{"stun:stun.example.com:3478"},
+					},
+					{
+						URLs:       []string{"turn:turn.example.com:3478", "turn:turn.example.com:5349"},
+						Username:   "user2",
+						Credential: "pass2",
+					},
+				},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			// Given: a JoinResponsePayload.
+			original := tc.payload
+
+			// When: marshalled to JSON.
+			data, err := json.Marshal(original)
+			if err != nil {
+				t.Fatalf("marshal failed: %v", err)
+			}
+
+			// Then: unmarshalling produces an identical payload.
+			var got signaling.JoinResponsePayload
+			if err := json.Unmarshal(data, &got); err != nil {
+				t.Fatalf("unmarshal failed: %v", err)
+			}
+			if got.PeerID != original.PeerID {
+				t.Errorf("PeerID: got %q, want %q", got.PeerID, original.PeerID)
+			}
+			if len(got.ICEServers) != len(original.ICEServers) {
+				t.Fatalf("ICEServers length: got %d, want %d", len(got.ICEServers), len(original.ICEServers))
+			}
+			for i, srv := range original.ICEServers {
+				gotSrv := got.ICEServers[i]
+				if len(gotSrv.URLs) != len(srv.URLs) {
+					t.Errorf("ICEServers[%d].URLs length: got %d, want %d", i, len(gotSrv.URLs), len(srv.URLs))
+					continue
+				}
+				for j, u := range srv.URLs {
+					if gotSrv.URLs[j] != u {
+						t.Errorf("ICEServers[%d].URLs[%d]: got %q, want %q", i, j, gotSrv.URLs[j], u)
+					}
+				}
+				if gotSrv.Username != srv.Username {
+					t.Errorf("ICEServers[%d].Username: got %q, want %q", i, gotSrv.Username, srv.Username)
+				}
+				if gotSrv.Credential != srv.Credential {
+					t.Errorf("ICEServers[%d].Credential: got %q, want %q", i, gotSrv.Credential, srv.Credential)
+				}
+			}
+		})
+	}
+}
+
+// TestICEServerPayload_OmitEmptyCredentials verifies that Username and Credential
+// fields are omitted from JSON output when empty (STUN-only scenario).
+func TestICEServerPayload_OmitEmptyCredentials(t *testing.T) {
+	// Given: an ICEServerPayload with no username or credential.
+	srv := signaling.ICEServerPayload{
+		URLs: []string{"stun:stun.example.com:3478"},
+	}
+
+	// When: marshalled to JSON.
+	data, err := json.Marshal(srv)
+	if err != nil {
+		t.Fatalf("marshal failed: %v", err)
+	}
+
+	// Then: the JSON must not contain "username" or "credential" keys.
+	jsonStr := string(data)
+	if contains := func(s, sub string) bool {
+		for i := 0; i <= len(s)-len(sub); i++ {
+			if s[i:i+len(sub)] == sub {
+				return true
+			}
+		}
+		return false
+	}; contains(jsonStr, "username") || contains(jsonStr, "credential") {
+		t.Errorf("expected username and credential to be omitted, got: %s", jsonStr)
+	}
+}
+
 // TestErrorPayload_MarshalUnmarshal verifies that ErrorPayload round-trips
 // through JSON correctly.
 func TestErrorPayload_MarshalUnmarshal(t *testing.T) {

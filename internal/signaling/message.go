@@ -4,6 +4,7 @@ import "encoding/json"
 
 const (
 	TypeJoin       = "join"
+	TypeJoinResponse = "join_response"
 	TypeOffer      = "offer"
 	TypeAnswer     = "answer"
 	TypeCandidate  = "candidate"
@@ -73,4 +74,18 @@ type SVCLayerPayload struct {
 type RecordingEventPayload struct {
 	RoomID string `json:"room_id"`
 	Reason string `json:"reason,omitempty"`
+}
+
+// ICEServerPayload describes a single ICE (STUN/TURN) server configuration.
+type ICEServerPayload struct {
+	URLs       []string `json:"urls"`
+	Username   string   `json:"username,omitempty"`
+	Credential string   `json:"credential,omitempty"`
+}
+
+// JoinResponsePayload is sent by the server in response to a join request,
+// providing the assigned peer ID and ICE server configuration.
+type JoinResponsePayload struct {
+	PeerID     string             `json:"peer_id"`
+	ICEServers []ICEServerPayload `json:"ice_servers"`
 }
