@@ -14,12 +14,19 @@ func (s *Server) handleListRooms(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(infos)
 }
 
+// jsonError writes a JSON error response.
+func jsonError(w http.ResponseWriter, msg string, code int) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
 // handleGetRoom handles GET /api/rooms/{id} — returns a single room or 404.
 func (s *Server) handleGetRoom(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	info, ok := s.roomManager.GetRoom(id)
 	if !ok {
-		http.Error(w, `{"error":"room not found"}`, http.StatusNotFound)
+		jsonError(w, "room not found", http.StatusNotFound)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -36,7 +43,7 @@ func (s *Server) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 	}
 	rm, err := s.roomManager.GetOrCreate(req.ID)
 	if err != nil {
-		http.Error(w, `{"error":"failed to create room"}`, http.StatusInternalServerError)
+		jsonError(w, "failed to create room", http.StatusInternalServerError)
 		return
 	}
 	info := room.RoomInfo{ID: rm.ID, PeerCount: rm.PeerCount()}
@@ -49,7 +56,7 @@ func (s *Server) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDeleteRoom(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !s.roomManager.DeleteRoom(id) {
-		http.Error(w, `{"error":"room not found"}`, http.StatusNotFound)
+		jsonError(w, "room not found", http.StatusNotFound)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

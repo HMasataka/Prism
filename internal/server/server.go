@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/HMasataka/Prism/internal/auth"
@@ -264,39 +265,43 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 				}
 			})
 
-			// Set OnConnectionStateChange for Publisher PC.
-			peer.PublisherPC.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
-				slog.Info("publisher PC connection state changed", "peerID", peerID, "state", state)
-				switch state {
-				case webrtc.PeerConnectionStateDisconnected:
-					slog.Info("publisher PC disconnected, starting timeout", "peerID", peerID)
-					timeout := s.cfg.Room.DisconnectTimeout
-					time.AfterFunc(timeout, func() {
-						slog.Info("publisher PC disconnect timeout, cleaning up", "peerID", peerID)
+			// disconnectTimer manages the cancellable disconnect timeout for a PC.
+			disconnectTimer := func(pcLabel string) func(webrtc.PeerConnectionState) {
+				var mu sync.Mutex
+				var timer *time.Timer
+				return func(state webrtc.PeerConnectionState) {
+					slog.Info(pcLabel+" connection state changed", "peerID", peerID, "state", state)
+					switch state {
+					case webrtc.PeerConnectionStateDisconnected:
+						mu.Lock()
+						if timer == nil {
+							timeout := s.cfg.Room.DisconnectTimeout
+							timer = time.AfterFunc(timeout, func() {
+								slog.Info(pcLabel+" disconnect timeout, cleaning up", "peerID", peerID)
+								currentRoom.RemovePeer(peerID)
+							})
+						}
+						mu.Unlock()
+					case webrtc.PeerConnectionStateConnected:
+						mu.Lock()
+						if timer != nil {
+							timer.Stop()
+							timer = nil
+						}
+						mu.Unlock()
+					case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
+						mu.Lock()
+						if timer != nil {
+							timer.Stop()
+							timer = nil
+						}
+						mu.Unlock()
 						currentRoom.RemovePeer(peerID)
-					})
-				case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
-					slog.Info("publisher PC failed/closed, cleaning up", "peerID", peerID)
-					currentRoom.RemovePeer(peerID)
+					}
 				}
-			})
-
-			// Set OnConnectionStateChange for Subscriber PC.
-			peer.SubscriberPC.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
-				slog.Info("subscriber PC connection state changed", "peerID", peerID, "state", state)
-				switch state {
-				case webrtc.PeerConnectionStateDisconnected:
-					slog.Info("subscriber PC disconnected, starting timeout", "peerID", peerID)
-					timeout := s.cfg.Room.DisconnectTimeout
-					time.AfterFunc(timeout, func() {
-						slog.Info("subscriber PC disconnect timeout, cleaning up", "peerID", peerID)
-						currentRoom.RemovePeer(peerID)
-					})
-				case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
-					slog.Info("subscriber PC failed/closed, cleaning up", "peerID", peerID)
-					currentRoom.RemovePeer(peerID)
-				}
-			})
+			}
+			peer.PublisherPC.OnConnectionStateChange(disconnectTimer("publisher PC"))
+			peer.SubscriberPC.OnConnectionStateChange(disconnectTimer("subscriber PC"))
 
 			joined = true
 			slog.Info("peer joined", "peerID", peerID, "roomID", payload.RoomID)

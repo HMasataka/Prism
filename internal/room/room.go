@@ -155,6 +155,14 @@ func (r *Room) PeerCount() int {
 	return len(r.peers)
 }
 
+// nackRateLimit returns the configured NACK rate limit, defaulting to 100 if zero.
+func (r *Room) nackRateLimit() int {
+	if r.cfg.RTCP.NACKRateLimit <= 0 {
+		return 100
+	}
+	return r.cfg.RTCP.NACKRateLimit
+}
+
 // iceServers converts the config ICEServers to webrtc.ICEServer slice.
 func (r *Room) iceServers() []webrtc.ICEServer {
 	servers := make([]webrtc.ICEServer, 0, len(r.cfg.ICEServers))
@@ -487,7 +495,7 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 				return
 			}
 
-			router := NewRouter(r.ctx, peer.ID, r.cfg.Buffer.Size, r.cfg.RTCP.NACKRateLimit)
+			router := NewRouter(r.ctx, peer.ID, r.cfg.Buffer.Size, r.nackRateLimit())
 			router.SetTrackLocal(trackLocal)
 			r.mu.Lock()
 			r.routers[trackID] = router
@@ -562,7 +570,7 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 		sr, exists := r.simulcastRouters[streamID]
 		if !exists {
 			// First RID for this stream: create SimulcastRouter and distribute to subscribers.
-			sr = NewSimulcastRouter(r.ctx, peer.ID, peer.PublisherPC, r.cfg.Buffer.Size, r.cfg.RTCP.NACKRateLimit)
+			sr = NewSimulcastRouter(r.ctx, peer.ID, peer.PublisherPC, r.cfg.Buffer.Size, r.nackRateLimit())
 			trackLocal, err := webrtc.NewTrackLocalStaticRTP(
 				remote.Codec().RTPCodecCapability,
 				remote.ID(),

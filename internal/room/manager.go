@@ -62,10 +62,13 @@ func (rm *RoomManager) GetOrCreate(roomID string) (*Room, error) {
 	return r, nil
 }
 
-// removeRoom deletes the room from the manager's map.
+// removeRoom deletes the room from the manager's map if it still exists.
 func (rm *RoomManager) removeRoom(roomID string) {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
+	if _, ok := rm.rooms[roomID]; !ok {
+		return
+	}
 	delete(rm.rooms, roomID)
 	slog.Info("room removed", "roomID", roomID)
 }
