@@ -12,6 +12,7 @@ import (
 
 	"github.com/HMasataka/Prism/internal/room"
 	"github.com/HMasataka/Prism/internal/signaling"
+	"github.com/HMasataka/Prism/internal/track"
 	"github.com/HMasataka/Prism/pkg/config"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -384,6 +385,28 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			slog.Debug("ICE candidate added", "peerID", peer.ID, "target", payload.Target)
+
+		case signaling.TypeLayer:
+			if !joined {
+				sendError(ctx, wsConn, "not_joined", "must join a room before sending layer")
+				continue
+			}
+
+			var payload signaling.LayerPayload
+			if err := json.Unmarshal(msg.Payload, &payload); err != nil {
+				sendError(ctx, wsConn, "invalid_payload", "invalid layer payload")
+				continue
+			}
+			layer, err := track.ParseLayer(payload.Layer)
+			if err != nil {
+				sendError(ctx, wsConn, "invalid_layer", err.Error())
+				continue
+			}
+			if currentRoom != nil {
+				if err := currentRoom.SwitchLayer(payload.TrackID, layer); err != nil {
+					slog.Warn("SwitchLayer failed", "trackID", payload.TrackID, "layer", payload.Layer, "error", err)
+				}
+			}
 
 		default:
 			slog.Warn("unknown message type", "type", msg.Type)

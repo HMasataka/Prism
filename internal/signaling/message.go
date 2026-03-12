@@ -10,6 +10,7 @@ const (
 	TypeError      = "error"
 	TypePeerJoined = "peer_joined"
 	TypePeerLeft   = "peer_left"
+	TypeLayer      = "layer"
 )
 
 // PeerEventPayload is sent when a peer joins or leaves a room.
@@ -49,4 +50,10 @@ type CandidatePayload struct {
 type ErrorPayload struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+}
+
+// LayerPayload is sent by a client to switch the simulcast layer for a track.
+type LayerPayload struct {
+	TrackID string `json:"track_id"`
+	Layer   string `json:"layer"` // "low", "mid", "high"
 }

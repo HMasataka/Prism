@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/HMasataka/Prism/internal/signaling"
+	"github.com/HMasataka/Prism/internal/track"
 	"github.com/HMasataka/Prism/pkg/config"
 	"github.com/pion/interceptor"
 	"github.com/pion/webrtc/v4"
@@ -16,14 +17,15 @@ import (
 // Room represents a single conference room.
 // It manages Peers and Routers and owns the shared webrtc.API instance.
 type Room struct {
-	ID      string
-	mu      sync.RWMutex
-	peers   map[string]*Peer
-	routers map[string]*Router // trackID -> Router
-	ctx     context.Context
-	cancel  context.CancelFunc
-	api     *webrtc.API
-	cfg     *config.ServerConfig
+	ID               string
+	mu               sync.RWMutex
+	peers            map[string]*Peer
+	routers          map[string]*Router          // trackID -> Router
+	simulcastRouters map[string]*SimulcastRouter // streamID -> SimulcastRouter
+	ctx              context.Context
+	cancel           context.CancelFunc
+	api              *webrtc.API
+	cfg              *config.ServerConfig
 }
 
 // videoRTCPFeedback is the standard set of RTCP feedback messages for video codecs.
@@ -125,13 +127,14 @@ func NewRoom(id string, cfg *config.ServerConfig, parentCtx context.Context) (*R
 	}
 	ctx, cancel := context.WithCancel(parentCtx)
 	return &Room{
-		ID:      id,
-		peers:   make(map[string]*Peer),
-		routers: make(map[string]*Router),
-		ctx:     ctx,
-		cancel:  cancel,
-		api:     api,
-		cfg:     cfg,
+		ID:               id,
+		peers:            make(map[string]*Peer),
+		routers:          make(map[string]*Router),
+		simulcastRouters: make(map[string]*SimulcastRouter),
+		ctx:              ctx,
+		cancel:           cancel,
+		api:              api,
+		cfg:              cfg,
 	}, nil
 }
 
@@ -260,19 +263,47 @@ func (r *Room) RemovePeer(peerID string) {
 		}
 	}
 
+	// Remove this peer's sender from all simulcast routers and close any
+	// simulcast routers owned by the departing peer (publisher departure).
+	for streamID, sr := range r.simulcastRouters {
+		sr.RemoveSender(peerID)
+		slog.Debug("sender removed from simulcast router", "streamID", streamID, "peerID", peerID)
+		if sr.PublisherID == peerID {
+			sr.Close()
+			delete(r.simulcastRouters, streamID)
+			slog.Debug("simulcast router closed and removed", "streamID", streamID, "peerID", peerID)
+		}
+	}
+
 	if len(r.peers) == 0 {
 		slog.Info("last peer left, cancelling room context", "roomID", r.ID)
 		r.cancel()
 	}
 }
 
+// SwitchLayer switches the simulcast forwarding layer for the given trackID.
+func (r *Room) SwitchLayer(trackID string, layer track.Layer) error {
+	r.mu.RLock()
+	sr, ok := r.simulcastRouters[trackID]
+	r.mu.RUnlock()
+	if !ok {
+		return fmt.Errorf("simulcast router not found for track %q", trackID)
+	}
+	return sr.SwitchLayer(layer)
+}
+
 // SubscribeExistingTracks adds all currently active tracks (from other peers)
 // to the given peer's SubscriberPC and sends a single renegotiation offer.
 // Routers whose trackLocal is nil (OnTrack not yet fired) are skipped.
+// SimulcastRouters are also included.
 func (r *Room) SubscribeExistingTracks(peer *Peer) error {
 	r.mu.RLock()
 	type routerEntry struct {
 		router     *Router
+		trackLocal *webrtc.TrackLocalStaticRTP
+	}
+	type simulcastEntry struct {
+		sr         *SimulcastRouter
 		trackLocal *webrtc.TrackLocalStaticRTP
 	}
 	entries := make([]routerEntry, 0, len(r.routers))
@@ -286,9 +317,20 @@ func (r *Room) SubscribeExistingTracks(peer *Peer) error {
 		}
 		entries = append(entries, routerEntry{router: router, trackLocal: tl})
 	}
+	srEntries := make([]simulcastEntry, 0, len(r.simulcastRouters))
+	for _, sr := range r.simulcastRouters {
+		if sr.PublisherID == peer.ID {
+			continue
+		}
+		tl := sr.TrackLocal()
+		if tl == nil {
+			continue
+		}
+		srEntries = append(srEntries, simulcastEntry{sr: sr, trackLocal: tl})
+	}
 	r.mu.RUnlock()
 
-	if len(entries) == 0 {
+	if len(entries) == 0 && len(srEntries) == 0 {
 		return nil
 	}
 
@@ -298,6 +340,14 @@ func (r *Room) SubscribeExistingTracks(peer *Peer) error {
 			continue
 		}
 		e.router.AddSender(peer.ID, e.trackLocal)
+	}
+
+	for _, e := range srEntries {
+		if _, err := peer.SubscriberPC.AddTrack(e.trackLocal); err != nil {
+			slog.Error("SubscribeExistingTracks: failed to add simulcast track", "peerID", peer.ID, "error", err)
+			continue
+		}
+		e.sr.AddSender(peer.ID, e.trackLocal)
 	}
 
 	offer, err := peer.SubscriberPC.CreateOffer(nil)
@@ -323,85 +373,155 @@ func (r *Room) SubscribeExistingTracks(peer *Peer) error {
 		}
 	}
 
-	slog.Info("SubscribeExistingTracks: sent offer", "peerID", peer.ID, "trackCount", len(entries))
+	slog.Info("SubscribeExistingTracks: sent offer", "peerID", peer.ID, "trackCount", len(entries)+len(srEntries))
 	return nil
 }
 
 // SetupOnTrack registers the OnTrack callback on the Peer's Publisher PC.
-// When a track arrives it creates a Router, adds senders to all other Peers,
+// When a track arrives it creates a Router (non-simulcast) or SimulcastRouter
+// (simulcast, detected by non-empty RID), adds senders to all other Peers,
 // sends Subscriber PC offers, and starts the packet forwarding loop.
 func (r *Room) SetupOnTrack(peer *Peer) {
 	peer.PublisherPC.OnTrack(func(remote *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		rid := remote.RID()
 		trackID := remote.ID()
-		slog.Info("OnTrack received", "roomID", r.ID, "peerID", peer.ID, "trackID", trackID)
+		slog.Info("OnTrack received", "roomID", r.ID, "peerID", peer.ID, "trackID", trackID, "rid", rid)
 
-		// Step 2: Create a TrackLocalStaticRTP mirroring the remote codec.
-		trackLocal, err := webrtc.NewTrackLocalStaticRTP(
-			remote.Codec().RTPCodecCapability,
-			trackID,
-			remote.StreamID(),
-		)
-		if err != nil {
-			slog.Error("failed to create local track", "error", err)
+		if rid == "" {
+			// Non-simulcast: use the existing Router logic.
+			trackLocal, err := webrtc.NewTrackLocalStaticRTP(
+				remote.Codec().RTPCodecCapability,
+				trackID,
+				remote.StreamID(),
+			)
+			if err != nil {
+				slog.Error("failed to create local track", "error", err)
+				return
+			}
+
+			router := NewRouter(r.ctx, peer.ID)
+			router.SetTrackLocal(trackLocal)
+			r.mu.Lock()
+			r.routers[trackID] = router
+			r.mu.Unlock()
+			slog.Info("router created", "roomID", r.ID, "trackID", trackID)
+
+			r.mu.RLock()
+			otherPeers := make([]*Peer, 0, len(r.peers))
+			for id, p := range r.peers {
+				if id != peer.ID {
+					otherPeers = append(otherPeers, p)
+				}
+			}
+			r.mu.RUnlock()
+
+			for _, other := range otherPeers {
+				if _, err := other.SubscriberPC.AddTrack(trackLocal); err != nil {
+					slog.Error("failed to add track to subscriber PC", "peerID", other.ID, "error", err)
+					continue
+				}
+				router.AddSender(other.ID, trackLocal)
+
+				offer, err := other.SubscriberPC.CreateOffer(nil)
+				if err != nil {
+					slog.Error("failed to create subscriber offer", "peerID", other.ID, "error", err)
+					continue
+				}
+				if err := other.SubscriberPC.SetLocalDescription(offer); err != nil {
+					slog.Error("failed to set local description", "peerID", other.ID, "error", err)
+					continue
+				}
+
+				if other.SendMessage != nil {
+					payload, _ := json.Marshal(signaling.SDPPayload{
+						SDP:    offer.SDP,
+						Type:   "offer",
+						Target: "subscriber",
+					})
+					msg := signaling.SignalingMessage{
+						Type:    signaling.TypeOffer,
+						Payload: payload,
+					}
+					if err := other.SendMessage(msg); err != nil {
+						slog.Error("failed to send subscriber offer", "peerID", other.ID, "error", err)
+					}
+				}
+			}
+
+			go router.ForwardPackets(remote)
 			return
 		}
 
-		// Step 3: Create Router and register it.
-		router := NewRouter(r.ctx, peer.ID)
-		router.SetTrackLocal(trackLocal)
+		// Simulcast: group by StreamID.
+		streamID := remote.StreamID()
+
 		r.mu.Lock()
-		r.routers[trackID] = router
-		r.mu.Unlock()
-		slog.Info("router created", "roomID", r.ID, "trackID", trackID)
-
-		// Step 4: Iterate over other Peers and set up subscription.
-		r.mu.RLock()
-		otherPeers := make([]*Peer, 0, len(r.peers))
-		for id, p := range r.peers {
-			if id != peer.ID {
-				otherPeers = append(otherPeers, p)
-			}
-		}
-		r.mu.RUnlock()
-
-		for _, other := range otherPeers {
-			// Step 4a: Add track to subscriber PC.
-			if _, err := other.SubscriberPC.AddTrack(trackLocal); err != nil {
-				slog.Error("failed to add track to subscriber PC", "peerID", other.ID, "error", err)
-				continue
-			}
-			// Step 4b: Register sender in Router.
-			router.AddSender(other.ID, trackLocal)
-
-			// Step 4c: Create offer from Subscriber PC.
-			offer, err := other.SubscriberPC.CreateOffer(nil)
+		sr, exists := r.simulcastRouters[streamID]
+		if !exists {
+			// First RID for this stream: create SimulcastRouter and distribute to subscribers.
+			sr = NewSimulcastRouter(r.ctx, peer.ID, peer.PublisherPC)
+			trackLocal, err := webrtc.NewTrackLocalStaticRTP(
+				remote.Codec().RTPCodecCapability,
+				remote.ID(),
+				streamID,
+			)
 			if err != nil {
-				slog.Error("failed to create subscriber offer", "peerID", other.ID, "error", err)
-				continue
+				r.mu.Unlock()
+				slog.Error("failed to create simulcast track local", "error", err)
+				return
 			}
-			if err := other.SubscriberPC.SetLocalDescription(offer); err != nil {
-				slog.Error("failed to set local description", "peerID", other.ID, "error", err)
-				continue
-			}
+			sr.SetTrackLocal(trackLocal)
+			r.simulcastRouters[streamID] = sr
+			r.mu.Unlock()
 
-			// Step 4d: Send offer to the client via SendMessage callback.
-			if other.SendMessage != nil {
-				payload, _ := json.Marshal(signaling.SDPPayload{
-					SDP:    offer.SDP,
-					Type:   "offer",
-					Target: "subscriber",
-				})
-				msg := signaling.SignalingMessage{
-					Type:    signaling.TypeOffer,
-					Payload: payload,
-				}
-				if err := other.SendMessage(msg); err != nil {
-					slog.Error("failed to send subscriber offer", "peerID", other.ID, "error", err)
+			r.mu.RLock()
+			otherPeers := make([]*Peer, 0, len(r.peers))
+			for id, p := range r.peers {
+				if id != peer.ID {
+					otherPeers = append(otherPeers, p)
 				}
 			}
+			r.mu.RUnlock()
+
+			for _, other := range otherPeers {
+				if _, err := other.SubscriberPC.AddTrack(trackLocal); err != nil {
+					slog.Error("failed to add simulcast track", "peerID", other.ID, "error", err)
+					continue
+				}
+				sr.AddSender(other.ID, trackLocal)
+
+				offer, err := other.SubscriberPC.CreateOffer(nil)
+				if err != nil {
+					slog.Error("failed to create subscriber offer", "peerID", other.ID, "error", err)
+					continue
+				}
+				if err := other.SubscriberPC.SetLocalDescription(offer); err != nil {
+					slog.Error("failed to set local description", "peerID", other.ID, "error", err)
+					continue
+				}
+				if other.SendMessage != nil {
+					payload, _ := json.Marshal(signaling.SDPPayload{
+						SDP:    offer.SDP,
+						Type:   "offer",
+						Target: "subscriber",
+					})
+					msg := signaling.SignalingMessage{
+						Type:    signaling.TypeOffer,
+						Payload: payload,
+					}
+					if err := other.SendMessage(msg); err != nil {
+						slog.Error("failed to send subscriber offer", "peerID", other.ID, "error", err)
+					}
+				}
+			}
+		} else {
+			r.mu.Unlock()
 		}
 
-		// Step 5 & 6: Forward RTP packets via Router (context-aware, stops on cancel or read error).
-		go router.ForwardPackets(remote)
+		if err := sr.AddLayer(rid, remote); err != nil {
+			slog.Warn("AddLayer failed", "rid", rid, "error", err)
+		}
+
+		go sr.ForwardPackets(remote)
 	})
 }
