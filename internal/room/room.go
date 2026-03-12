@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"sync"
 
+	"github.com/HMasataka/Prism/internal/bwe"
 	"github.com/HMasataka/Prism/internal/codec/av1"
 	"github.com/HMasataka/Prism/internal/codec/vp9"
 	rtcphandler "github.com/HMasataka/Prism/internal/rtcp"
@@ -14,6 +15,8 @@ import (
 	"github.com/HMasataka/Prism/internal/track"
 	"github.com/HMasataka/Prism/pkg/config"
 	"github.com/pion/interceptor"
+	"github.com/pion/interceptor/pkg/cc"
+	"github.com/pion/interceptor/pkg/gcc"
 	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
 )
@@ -41,6 +44,7 @@ type Room struct {
 	cancel           context.CancelFunc
 	api              *webrtc.API
 	cfg              *config.ServerConfig
+	bweRegistry      *bwe.BWERegistry
 }
 
 // videoRTCPFeedback is the standard set of RTCP feedback messages for video codecs.
@@ -130,6 +134,42 @@ func newAPI(m *webrtc.MediaEngine) (*webrtc.API, error) {
 	), nil
 }
 
+// newSubscriberAPI creates a per-subscriber webrtc.API with GCC-based BWE interceptor.
+// The GCC estimator is registered in bweRegistry under peerID once the PC is created.
+func (r *Room) newSubscriberAPI(peerID string) (*webrtc.API, error) {
+	m, err := newMediaEngine(r.cfg.Codecs)
+	if err != nil {
+		return nil, err
+	}
+	i := &interceptor.Registry{}
+
+	gccFactory, err := cc.NewInterceptor(func() (cc.BandwidthEstimator, error) {
+		return gcc.NewSendSideBWE(
+			gcc.SendSideBWEInitialBitrate(r.cfg.BWE.InitialBitrate),
+			gcc.SendSideBWEMinBitrate(r.cfg.BWE.MinBitrate),
+			gcc.SendSideBWEMaxBitrate(r.cfg.BWE.MaxBitrate),
+		)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("newSubscriberAPI: create GCC interceptor: %w", err)
+	}
+
+	gccFactory.OnNewPeerConnection(func(id string, estimator cc.BandwidthEstimator) {
+		r.bweRegistry.Register(peerID, estimator)
+	})
+
+	i.Add(gccFactory)
+
+	if err := webrtc.RegisterDefaultInterceptors(m, i); err != nil {
+		return nil, fmt.Errorf("newSubscriberAPI: register default interceptors: %w", err)
+	}
+
+	return webrtc.NewAPI(
+		webrtc.WithMediaEngine(m),
+		webrtc.WithInterceptorRegistry(i),
+	), nil
+}
+
 // NewRoom creates a Room with its own cancellable context derived from parentCtx.
 func NewRoom(id string, cfg *config.ServerConfig, parentCtx context.Context) (*Room, error) {
 	m, err := newMediaEngine(cfg.Codecs)
@@ -141,7 +181,7 @@ func NewRoom(id string, cfg *config.ServerConfig, parentCtx context.Context) (*R
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(parentCtx)
-	return &Room{
+	r := &Room{
 		ID:               id,
 		peers:            make(map[string]*Peer),
 		routers:          make(map[string]*Router),
@@ -151,7 +191,12 @@ func NewRoom(id string, cfg *config.ServerConfig, parentCtx context.Context) (*R
 		cancel:           cancel,
 		api:              api,
 		cfg:              cfg,
-	}, nil
+	}
+	if cfg.BWE.Enabled {
+		r.bweRegistry = bwe.NewBWERegistry()
+		r.setupBWEListener()
+	}
+	return r, nil
 }
 
 // PeerCount returns the current number of peers in the room.
@@ -209,8 +254,17 @@ func (r *Room) CreatePublisherPC(peerID string) (*webrtc.PeerConnection, error) 
 }
 
 // CreateSubscriberPC creates a PeerConnection for the subscriber role.
+// When BWE.GCCEnabled is true, a per-subscriber API with GCC interceptor is used.
 func (r *Room) CreateSubscriberPC(peerID string) (*webrtc.PeerConnection, error) {
-	pc, err := r.api.NewPeerConnection(webrtc.Configuration{
+	api := r.api
+	if r.cfg.BWE.Enabled && r.cfg.BWE.GCCEnabled {
+		subAPI, err := r.newSubscriberAPI(peerID)
+		if err != nil {
+			return nil, fmt.Errorf("CreateSubscriberPC: %w", err)
+		}
+		api = subAPI
+	}
+	pc, err := api.NewPeerConnection(webrtc.Configuration{
 		ICEServers: r.iceServers(),
 	})
 	if err != nil {
@@ -256,6 +310,65 @@ func (r *Room) AddPeer(peer *Peer) error {
 	return nil
 }
 
+// setupBWEListener registers a callback on bweRegistry that updates each
+// SimulcastRouter's layerSelector when the estimated bitrate changes.
+func (r *Room) setupBWEListener() {
+	r.bweRegistry.OnBitrateChange(func(_ string, _ int) {
+		r.applyBWE(r.bweRegistry.MinBitrate())
+	})
+}
+
+// InjectEstimatedBitrate simulates a BWE update for testing.
+func (r *Room) InjectEstimatedBitrate(bps int) {
+	r.applyBWE(bps)
+}
+
+// applyBWE updates all SimulcastRouters' layer selection based on the given bitrate.
+func (r *Room) applyBWE(bps int) {
+	r.mu.RLock()
+	routers := make([]*SimulcastRouter, 0, len(r.simulcastRouters))
+	for _, sr := range r.simulcastRouters {
+		routers = append(routers, sr)
+	}
+	r.mu.RUnlock()
+
+	for _, sr := range routers {
+		ls := sr.LayerSelector()
+		if ls == nil {
+			continue
+		}
+		bp := sr.BitrateProbe()
+		if bp != nil {
+			for _, l := range []track.Layer{track.LayerLow, track.LayerMid, track.LayerHigh} {
+				ls.UpdateLayerBitrate(l, bp.Bitrate(l))
+			}
+		}
+		newLayer, changed := ls.UpdateBitrate(bps)
+		if changed {
+			if err := sr.SwitchLayer(newLayer); err != nil {
+				slog.Warn("applyBWE: SwitchLayer failed", "error", err)
+			}
+		}
+	}
+}
+
+// SetLayerMode sets the layer selection mode for the SimulcastRouter identified
+// by streamID. ModeAuto enables BWE-driven layer selection; ModeManual disables it.
+func (r *Room) SetLayerMode(streamID string, mode bwe.Mode) error {
+	r.mu.RLock()
+	sr, ok := r.simulcastRouters[streamID]
+	r.mu.RUnlock()
+	if !ok {
+		return fmt.Errorf("simulcast router not found for stream %q", streamID)
+	}
+	ls := sr.LayerSelector()
+	if ls == nil {
+		return nil
+	}
+	ls.SetMode(mode)
+	return nil
+}
+
 // RemovePeer closes the Peer, removes its Router senders, and removes it from
 // the room. If it was the last Peer, the Room context is cancelled.
 // Remaining peers are notified of the departure via peer_left message.
@@ -270,6 +383,10 @@ func (r *Room) RemovePeer(peerID string) {
 	peer.Close()
 	delete(r.peers, peerID)
 	slog.Info("peer removed", "roomID", r.ID, "peerID", peerID)
+
+	if r.bweRegistry != nil {
+		r.bweRegistry.Unregister(peerID)
+	}
 
 	// Notify remaining peers that this peer has left.
 	payload, _ := json.Marshal(signaling.PeerEventPayload{PeerID: peerID})
@@ -609,7 +726,7 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 		sr, exists := r.simulcastRouters[streamID]
 		if !exists {
 			// First RID for this stream: create SimulcastRouter and distribute to subscribers.
-			sr = NewSimulcastRouter(r.ctx, peer.ID, peer.PublisherPC, r.cfg.Buffer.Size, r.nackRateLimit())
+			sr = NewSimulcastRouter(r.ctx, peer.ID, peer.PublisherPC, r.cfg.Buffer.Size, r.nackRateLimit(), r.cfg.BWE.Enabled, r.cfg.BWE)
 			trackLocal, err := webrtc.NewTrackLocalStaticRTP(
 				remote.Codec().RTPCodecCapability,
 				remote.ID(),

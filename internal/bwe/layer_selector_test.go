@@ -8,7 +8,7 @@ import (
 )
 
 func defaultSelector() *LayerSelector {
-	return NewLayerSelector(DefaultLayerSelectorConfig())
+	return NewLayerSelector(defaultLayerSelectorConfig())
 }
 
 // setLastSwitch sets lastSwitch to a time far enough in the past so that

@@ -29,8 +29,8 @@ type LayerSelectorConfig struct {
 	MinHoldDuration time.Duration
 }
 
-// DefaultLayerSelectorConfig returns a LayerSelectorConfig with default values.
-func DefaultLayerSelectorConfig() LayerSelectorConfig {
+// defaultLayerSelectorConfig returns a LayerSelectorConfig with default values.
+func defaultLayerSelectorConfig() LayerSelectorConfig {
 	return LayerSelectorConfig{
 		HysteresisUp:    1.2,
 		HysteresisDown:  0.8,
@@ -149,6 +149,7 @@ func (ls *LayerSelector) NotifyFallback(l track.Layer) {
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
 	ls.currentLayer = l
+	ls.lastSwitch = time.Now()
 }
 
 // CurrentLayer returns the currently selected layer.
