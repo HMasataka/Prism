@@ -139,3 +139,21 @@ func TestLayerString(t *testing.T) {
 		t.Error("ParseLayer(\"ultra\") should return error")
 	}
 }
+
+// TestParseLayerAuto verifies that "auto" parses to LayerAuto and
+// LayerAuto.String() returns "auto".
+func TestParseLayerAuto(t *testing.T) {
+	// ParseLayer("auto") should return LayerAuto without error.
+	got, err := ParseLayer("auto")
+	if err != nil {
+		t.Fatalf("ParseLayer(\"auto\") returned unexpected error: %v", err)
+	}
+	if got != LayerAuto {
+		t.Errorf("ParseLayer(\"auto\") = %v; want LayerAuto (%v)", got, LayerAuto)
+	}
+
+	// LayerAuto.String() should return "auto".
+	if s := LayerAuto.String(); s != "auto" {
+		t.Errorf("LayerAuto.String() = %q; want %q", s, "auto")
+	}
+}

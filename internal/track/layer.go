@@ -11,6 +11,7 @@ import (
 type Layer int
 
 const (
+	LayerAuto Layer = -1   // automatic layer selection driven by BWE
 	LayerLow  Layer = iota // lowest quality
 	LayerMid               // medium quality
 	LayerHigh              // highest quality
@@ -22,6 +23,8 @@ const maxLayers = 3
 // String returns the human-readable name of the layer.
 func (l Layer) String() string {
 	switch l {
+	case LayerAuto:
+		return "auto"
 	case LayerLow:
 		return "low"
 	case LayerMid:
@@ -33,10 +36,12 @@ func (l Layer) String() string {
 	}
 }
 
-// ParseLayer converts a string ("low", "mid", "high") to its Layer value.
+// ParseLayer converts a string ("auto", "low", "mid", "high") to its Layer value.
 // Returns an error if the string is not recognised.
 func ParseLayer(s string) (Layer, error) {
 	switch s {
+	case "auto":
+		return LayerAuto, nil
 	case "low":
 		return LayerLow, nil
 	case "mid":

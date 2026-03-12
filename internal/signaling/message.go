@@ -57,7 +57,7 @@ type ErrorPayload struct {
 // LayerPayload is sent by a client to switch the simulcast layer for a track.
 type LayerPayload struct {
 	TrackID string `json:"track_id"`
-	Layer   string `json:"layer"` // "low", "mid", "high"
+	Layer   string `json:"layer"` // "low", "mid", "high", "auto"
 }
 
 // SVCLayerPayload is sent by a client to set the SVC layer target for a SVC-capable track (VP9 or AV1).

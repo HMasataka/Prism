@@ -51,6 +51,26 @@ type AuthConfig struct {
 	Secret  string
 }
 
+// BWEConfig holds Bandwidth Estimation (BWE) configuration.
+// Enabled controls whether GCC-based BWE is active for subscriber peers.
+// InitialBitrate is the starting estimated bitrate in bps (default: 1_000_000).
+// MinBitrate is the lower bound in bps (default: 50_000).
+// MaxBitrate is the upper bound in bps (default: 50_000_000).
+// HysteresisUp is the multiplier required to upgrade a layer (default: 1.2).
+// HysteresisDown is the multiplier below which a layer is downgraded (default: 0.8).
+// MinHoldDuration is the minimum time between layer switches (default: 2s).
+// ProbeWindow is the sliding window used by BitrateProbe (default: 1s).
+type BWEConfig struct {
+	Enabled         bool
+	InitialBitrate  int           // bps (default: 1_000_000)
+	MinBitrate      int           // bps (default: 50_000)
+	MaxBitrate      int           // bps (default: 50_000_000)
+	HysteresisUp    float64       // default: 1.2
+	HysteresisDown  float64       // default: 0.8
+	MinHoldDuration time.Duration // default: 2s
+	ProbeWindow     time.Duration // default: 1s
+}
+
 // ServerConfig holds configuration for the server.
 type ServerConfig struct {
 	Addr           string
@@ -60,6 +80,7 @@ type ServerConfig struct {
 	Buffer         BufferConfig
 	RTCP           RTCPConfig
 	Auth           AuthConfig
+	BWE            BWEConfig
 	AllowedOrigins []string
 }
 
@@ -85,7 +106,17 @@ func DefaultConfig() ServerConfig {
 			PLIThrottleInterval: time.Second,
 			NACKRateLimit:       100,
 		},
-		Auth:           AuthConfig{Enabled: false},
+		Auth: AuthConfig{Enabled: false},
+		BWE: BWEConfig{
+			Enabled:         false,
+			InitialBitrate:  1_000_000,
+			MinBitrate:      50_000,
+			MaxBitrate:      50_000_000,
+			HysteresisUp:    1.2,
+			HysteresisDown:  0.8,
+			MinHoldDuration: 2 * time.Second,
+			ProbeWindow:     1 * time.Second,
+		},
 		AllowedOrigins: []string{"localhost:*", "127.0.0.1:*"},
 	}
 }
