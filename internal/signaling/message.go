@@ -3,12 +3,19 @@ package signaling
 import "encoding/json"
 
 const (
-	TypeJoin      = "join"
-	TypeOffer     = "offer"
-	TypeAnswer    = "answer"
-	TypeCandidate = "candidate"
-	TypeError     = "error"
+	TypeJoin       = "join"
+	TypeOffer      = "offer"
+	TypeAnswer     = "answer"
+	TypeCandidate  = "candidate"
+	TypeError      = "error"
+	TypePeerJoined = "peer_joined"
+	TypePeerLeft   = "peer_left"
 )
+
+// PeerEventPayload is sent when a peer joins or leaves a room.
+type PeerEventPayload struct {
+	PeerID string `json:"peer_id"`
+}
 
 // SignalingMessage is the top-level envelope exchanged over WebSocket.
 type SignalingMessage struct {

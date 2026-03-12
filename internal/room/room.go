@@ -184,6 +184,7 @@ func (r *Room) CreateSubscriberPC(peerID string) (*webrtc.PeerConnection, error)
 
 // AddPeer adds a Peer to the room. Returns an error if the peerID already exists
 // or if the room has reached its maximum peer limit.
+// After adding the peer, notifies all pre-existing peers that a new peer has joined.
 func (r *Room) AddPeer(peer *Peer) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -195,11 +196,31 @@ func (r *Room) AddPeer(peer *Peer) error {
 	}
 	r.peers[peer.ID] = peer
 	slog.Info("peer added", "roomID", r.ID, "peerID", peer.ID)
+
+	// Notify pre-existing peers that a new peer has joined.
+	payload, _ := json.Marshal(signaling.PeerEventPayload{PeerID: peer.ID})
+	msg := signaling.SignalingMessage{
+		Type:    signaling.TypePeerJoined,
+		Payload: payload,
+	}
+	for id, p := range r.peers {
+		if id == peer.ID {
+			continue
+		}
+		if p.SendMessage == nil {
+			continue
+		}
+		if err := p.SendMessage(msg); err != nil {
+			slog.Error("AddPeer: failed to send peer_joined", "peerID", id, "error", err)
+		}
+	}
+
 	return nil
 }
 
 // RemovePeer closes the Peer, removes its Router senders, and removes it from
 // the room. If it was the last Peer, the Room context is cancelled.
+// Remaining peers are notified of the departure via peer_left message.
 func (r *Room) RemovePeer(peerID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -211,6 +232,21 @@ func (r *Room) RemovePeer(peerID string) {
 	peer.Close()
 	delete(r.peers, peerID)
 	slog.Info("peer removed", "roomID", r.ID, "peerID", peerID)
+
+	// Notify remaining peers that this peer has left.
+	payload, _ := json.Marshal(signaling.PeerEventPayload{PeerID: peerID})
+	msg := signaling.SignalingMessage{
+		Type:    signaling.TypePeerLeft,
+		Payload: payload,
+	}
+	for id, p := range r.peers {
+		if p.SendMessage == nil {
+			continue
+		}
+		if err := p.SendMessage(msg); err != nil {
+			slog.Error("RemovePeer: failed to send peer_left", "peerID", id, "error", err)
+		}
+	}
 
 	// Remove this peer's sender from all routers and close any routers
 	// owned by the departing peer (publisher departure).
