@@ -78,9 +78,9 @@ prism/
 **ゴール**: H.264 Simulcast（RID ベース、最大 3 レイヤー）の受信と手動レイヤー選択を実装する
 **完動品としての価値**: Simulcast による帯域適応の基本機能が動作する
 
-- [ ] Simulcast 受信基盤: `internal/track/layer.go`（Layer 定義: low/mid/high、LayerSelection、RID/SSRC マッピングテーブル）、Receiver の Simulcast モード対応（RID ごとの Layer 管理）、4 レイヤー以上の上位 3 のみ受け入れ
-- [ ] レイヤー選択 + 切替: Sender のレイヤー切替（targetLayer 更新 → PLI 送信 → Rewriter snOffset 再計算）、シグナリングの layer メッセージ処理、SeqNum 連続性保証、**切替応答時間 500ms 以内**
-- [ ] Simulcast E2E テスト: `e2e/simulcast_test.go`（3 レイヤー送信・指定レイヤー受信、レイヤー切替後 SeqNum 連続性、500ms 以内の応答時間検証）。テストマトリクス #4, #5 が通過すること
+- [x] Simulcast 受信基盤: `internal/track/layer.go`（Layer 定義: low/mid/high、LayerSelection、RID/SSRC マッピングテーブル）、Receiver の Simulcast モード対応（RID ごとの Layer 管理）、4 レイヤー以上の上位 3 のみ受け入れ
+- [x] レイヤー選択 + 切替: Sender のレイヤー切替（targetLayer 更新 → PLI 送信 → Rewriter snOffset 再計算）、シグナリングの layer メッセージ処理、SeqNum 連続性保証、**切替応答時間 500ms 以内**
+- [x] Simulcast E2E テスト: `e2e/simulcast_test.go`（3 レイヤー送信・指定レイヤー受信、レイヤー切替後 SeqNum 連続性、500ms 以内の応答時間検証）。テストマトリクス #4, #5 が通過すること
 
 ## v0.6 — NACK 再送 + PLI/FIR
 
