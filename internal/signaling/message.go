@@ -1,0 +1,45 @@
+package signaling
+
+import "encoding/json"
+
+const (
+	TypeJoin      = "join"
+	TypeOffer     = "offer"
+	TypeAnswer    = "answer"
+	TypeCandidate = "candidate"
+	TypeError     = "error"
+)
+
+// SignalingMessage is the top-level envelope exchanged over WebSocket.
+type SignalingMessage struct {
+	Type    string          `json:"type"`
+	Payload json.RawMessage `json:"payload"`
+}
+
+// JoinPayload is sent when a client joins a room.
+type JoinPayload struct {
+	RoomID string `json:"room_id"`
+}
+
+// SDPPayload carries an SDP offer or answer.
+// Target must be "publisher" or "subscriber".
+type SDPPayload struct {
+	SDP    string `json:"sdp"`
+	Type   string `json:"type"`
+	Target string `json:"target"`
+}
+
+// CandidatePayload carries an ICE candidate.
+// Target must be "publisher" or "subscriber".
+type CandidatePayload struct {
+	Candidate     string `json:"candidate"`
+	SDPMid        string `json:"sdp_mid"`
+	SDPMLineIndex uint16 `json:"sdp_mline_index"`
+	Target        string `json:"target"`
+}
+
+// ErrorPayload is sent when an error occurs.
+type ErrorPayload struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
