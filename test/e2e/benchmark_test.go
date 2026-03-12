@@ -244,13 +244,14 @@ func TestBenchmarkNACKRecoveryRate(t *testing.T) {
 	}
 }
 
-// TestBenchmarkPLIResponseTime verifies that a PLI request triggers a keyframe
-// (non-padding H.264 packet) within 2 seconds at the subscriber side.
-func TestBenchmarkPLIResponseTime(t *testing.T) {
+// TestBenchmarkVideoTransferLatency measures the end-to-end latency from
+// publisher packet send to subscriber packet arrival. Verifies the transfer
+// completes within 2 seconds.
+func TestBenchmarkVideoTransferLatency(t *testing.T) {
 	srvURL, cleanup := setupSFU(t)
 	defer cleanup()
 
-	const roomID = "bench-pli-room"
+	const roomID = "bench-transfer-room"
 
 	pubWS := wsConnect(t, srvURL)
 	joinRoom(t, pubWS, roomID)
@@ -262,10 +263,10 @@ func TestBenchmarkPLIResponseTime(t *testing.T) {
 	select {
 	case <-pubConnected:
 	case <-time.After(10 * time.Second):
-		t.Fatalf("TestBenchmarkPLIResponseTime: publisher ICE timed out")
+		t.Fatalf("TestBenchmarkVideoTransferLatency: publisher ICE timed out")
 	}
 
-	// Send a warm-up video packet so the SFU creates a Router and sends a
+	// Send warm-up video packets so the SFU creates a Router and sends a
 	// subscriber offer.
 	warmup := &rtp.Packet{
 		Header: rtp.Header{
@@ -274,12 +275,12 @@ func TestBenchmarkPLIResponseTime(t *testing.T) {
 			Timestamp:   90000,
 			SSRC:        0x11223344,
 		},
-		Payload: []byte{0x65, 0x00}, // IDR-like NAL type
+		Payload: []byte{0x65, 0x00},
 	}
 	for i := 0; i < 5; i++ {
 		warmup.Header.SequenceNumber = uint16(i) //nolint:gosec
 		if err := videoTrack.WriteRTP(warmup); err != nil {
-			t.Logf("TestBenchmarkPLIResponseTime: warmup write %d: %v", i, err)
+			t.Logf("TestBenchmarkVideoTransferLatency: warmup write %d: %v", i, err)
 		}
 		warmup.Header.Timestamp += 3000
 		time.Sleep(20 * time.Millisecond)
@@ -287,8 +288,7 @@ func TestBenchmarkPLIResponseTime(t *testing.T) {
 
 	subPC, subConnected := createSubscriberPC(t, subWS)
 
-	// Detect first H.264 packet arrival after the PLI is issued.
-	firstVideoAfterPLI := make(chan time.Time, 1)
+	firstVideoArrival := make(chan time.Time, 1)
 	subPC.OnTrack(func(track *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
 		if track.Codec().RTPCodecCapability.MimeType != webrtc.MimeTypeH264 {
 			return
@@ -300,7 +300,7 @@ func TestBenchmarkPLIResponseTime(t *testing.T) {
 				return
 			}
 			select {
-			case firstVideoAfterPLI <- time.Now():
+			case firstVideoArrival <- time.Now():
 			default:
 			}
 		}
@@ -309,24 +309,23 @@ func TestBenchmarkPLIResponseTime(t *testing.T) {
 	select {
 	case <-subConnected:
 	case <-time.After(10 * time.Second):
-		t.Fatalf("TestBenchmarkPLIResponseTime: subscriber ICE timed out")
+		t.Fatalf("TestBenchmarkVideoTransferLatency: subscriber ICE timed out")
 	}
 
-	// Drain pre-PLI packets.
+	// Drain packets from warmup phase.
 	drain := time.NewTimer(100 * time.Millisecond)
 drainLoop:
 	for {
 		select {
-		case <-firstVideoAfterPLI:
+		case <-firstVideoArrival:
 		case <-drain.C:
 			break drainLoop
 		}
 	}
 
-	// Record PLI send time and start sending keyframe-like packets.
-	pliSentAt := time.Now()
+	// Record send time and start sending packets.
+	sendAt := time.Now()
 
-	// Simulate publisher responding to PLI by sending keyframe packets.
 	go func() {
 		seq := uint16(100)
 		for i := 0; i < 50; i++ {
@@ -338,7 +337,7 @@ drainLoop:
 					Timestamp:      uint32(180000 + i*3000),
 					SSRC:           0x11223344,
 				},
-				Payload: []byte{0x65, byte(i)}, // 0x65 = IDR NAL
+				Payload: []byte{0x65, byte(i)},
 			}
 			if err := videoTrack.WriteRTP(pkt); err != nil {
 				return
@@ -352,15 +351,15 @@ drainLoop:
 	defer deadline.Stop()
 
 	select {
-	case arrivalTime := <-firstVideoAfterPLI:
-		elapsed := arrivalTime.Sub(pliSentAt)
-		t.Logf("TestBenchmarkPLIResponseTime: keyframe arrival latency = %v", elapsed)
-		const maxPLIResponse = 2 * time.Second
-		if elapsed > maxPLIResponse {
-			t.Errorf("TestBenchmarkPLIResponseTime: PLI response %v exceeds %v", elapsed, maxPLIResponse)
+	case arrivalTime := <-firstVideoArrival:
+		elapsed := arrivalTime.Sub(sendAt)
+		t.Logf("TestBenchmarkVideoTransferLatency: transfer latency = %v", elapsed)
+		const maxLatency = 2 * time.Second
+		if elapsed > maxLatency {
+			t.Errorf("TestBenchmarkVideoTransferLatency: latency %v exceeds %v", elapsed, maxLatency)
 		}
 	case <-deadline.C:
-		t.Errorf("TestBenchmarkPLIResponseTime: timed out waiting for keyframe after PLI")
+		t.Errorf("TestBenchmarkVideoTransferLatency: timed out waiting for packet arrival")
 	}
 }
 
@@ -369,6 +368,6 @@ func TestBenchmarkSummary(t *testing.T) {
 	t.Log("Benchmark targets:")
 	t.Log(fmt.Sprintf("  Layer switch latency  : <= %v", 500*time.Millisecond))
 	t.Log(fmt.Sprintf("  NACK recovery rate    : >= %.0f%%", 99.0))
-	t.Log(fmt.Sprintf("  PLI keyframe latency  : <= %v", 2*time.Second))
+	t.Log(fmt.Sprintf("  Video transfer latency: <= %v", 2*time.Second))
 	t.Log("Run individual tests with -run TestBenchmark to execute all benchmarks.")
 }

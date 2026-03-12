@@ -32,7 +32,7 @@ type SimulcastRouter struct {
 	senders       map[string]*senderEntry
 	trackLocal    *webrtc.TrackLocalStaticRTP
 	targetLayer   track.Layer
-	pubPC         *webrtc.PeerConnection // reserved for PLI sending (future use)
+	pubPC         *webrtc.PeerConnection // publisher PC used to send PLI/FIR RTCP
 	ctx           context.Context
 	cancel        context.CancelFunc
 	PublisherID   string

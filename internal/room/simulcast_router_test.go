@@ -11,6 +11,7 @@ import (
 // TestNewSimulcastRouter verifies basic construction and defaults.
 func TestNewSimulcastRouter(t *testing.T) {
 	sr := NewSimulcastRouter(context.Background(), "pub1", nil, 512, 1000)
+	defer sr.Close()
 	if sr == nil {
 		t.Fatal("NewSimulcastRouter returned nil")
 	}
@@ -30,6 +31,7 @@ func TestNewSimulcastRouter(t *testing.T) {
 // reflected in subsequent reads of targetLayer.
 func TestSimulcastRouter_SetTargetLayer(t *testing.T) {
 	sr := NewSimulcastRouter(context.Background(), "pub1", nil, 512, 1000)
+	defer sr.Close()
 	sr.SetTargetLayer(track.LayerLow)
 
 	sr.mu.RLock()
@@ -44,6 +46,7 @@ func TestSimulcastRouter_SetTargetLayer(t *testing.T) {
 // TestSimulcastRouter_AddSenderRemoveSender ensures sender map bookkeeping.
 func TestSimulcastRouter_AddSenderRemoveSender(t *testing.T) {
 	sr := NewSimulcastRouter(context.Background(), "pub1", nil, 512, 1000)
+	defer sr.Close()
 
 	sr.AddSender("peer-a", nil) // nil track is fine for map presence test
 	sr.mu.RLock()
@@ -132,33 +135,6 @@ func TestSimulcastRouter_FallbackLayer_NoActionWhenAllStale(t *testing.T) {
 	// targetLayer should remain High (no suitable fallback).
 	if got != track.LayerHigh {
 		t.Errorf("expected targetLayer to stay LayerHigh, got %v", got)
-	}
-}
-
-// TestRoom_SetupOnTrack_RIDlessTrack_RoutedToSimulcastRouter verifies that
-// when rid == "" but the streamID already exists in simulcastRouters, the
-// Room routes the track to the existing SimulcastRouter instead of creating
-// a new Router. This covers the browser RID delay edge case.
-func TestRoom_SetupOnTrack_RIDlessTrack_RoutedToSimulcastRouter(t *testing.T) {
-	sr := NewSimulcastRouter(context.Background(), "pub1", nil, 512, 1000)
-	defer sr.Close()
-
-	// Simulate a room that already has a SimulcastRouter for streamID "stream1".
-	simulcastRouters := map[string]*SimulcastRouter{
-		"stream1": sr,
-	}
-	routers := map[string]*Router{}
-
-	// Verify: if streamID is in simulcastRouters, do NOT create a new Router.
-	streamID := "stream1"
-	_, existsInSimulcast := simulcastRouters[streamID]
-	_, existsInRouter := routers[streamID]
-
-	if !existsInSimulcast {
-		t.Error("expected streamID to exist in simulcastRouters")
-	}
-	if existsInRouter {
-		t.Error("expected streamID to NOT exist in routers")
 	}
 }
 

@@ -19,11 +19,18 @@ func main() {
 	if addr := os.Getenv("PRISM_ADDR"); addr != "" {
 		cfg.Addr = addr
 	}
-	if authEnabled := os.Getenv("PRISM_AUTH_ENABLED"); authEnabled == "true" {
-		cfg.Auth.Enabled = true
+	if authEnabled := os.Getenv("PRISM_AUTH_ENABLED"); authEnabled != "" {
+		cfg.Auth.Enabled = authEnabled == "true"
 	}
 	if authSecret := os.Getenv("PRISM_AUTH_SECRET"); authSecret != "" {
 		cfg.Auth.Secret = authSecret
+	}
+	if iceURL := os.Getenv("PRISM_ICE_URL"); iceURL != "" {
+		cfg.ICEServers = []config.ICEServer{{
+			URLs:       []string{iceURL},
+			Username:   os.Getenv("PRISM_ICE_USERNAME"),
+			Credential: os.Getenv("PRISM_ICE_CREDENTIAL"),
+		}}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

@@ -155,11 +155,8 @@ func (r *Room) PeerCount() int {
 	return len(r.peers)
 }
 
-// nackRateLimit returns the configured NACK rate limit, defaulting to 100 if zero.
+// nackRateLimit returns the configured NACK rate limit.
 func (r *Room) nackRateLimit() int {
-	if r.cfg.RTCP.NACKRateLimit <= 0 {
-		return 100
-	}
 	return r.cfg.RTCP.NACKRateLimit
 }
 
@@ -493,16 +490,15 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 		if rid == "" {
 			// RID が空の場合でも streamID が既存の simulcastRouters に存在する場合は
 			// SimulcastRouter にレイヤーとして追加する（ブラウザによる RID 遅延対応）。
+			// SSRC をキーとして使い、空文字列 RID は LayerTable に登録しない。
 			streamID := remote.StreamID()
 			r.mu.RLock()
 			sr, existsInSimulcast := r.simulcastRouters[streamID]
 			r.mu.RUnlock()
 			if existsInSimulcast {
-				slog.Info("OnTrack: rid is empty but streamID exists in simulcastRouters, adding as layer",
-					"roomID", r.ID, "peerID", peer.ID, "trackID", trackID, "streamID", streamID)
-				if err := sr.AddLayer("", remote); err != nil {
-					slog.Warn("AddLayer failed for rid-less track", "streamID", streamID, "error", err)
-				}
+				slog.Info("OnTrack: rid is empty but streamID exists in simulcastRouters, adding via SSRC",
+					"roomID", r.ID, "peerID", peer.ID, "trackID", trackID, "streamID", streamID,
+					"ssrc", remote.SSRC())
 				go sr.ForwardPackets(remote)
 				return
 			}

@@ -181,10 +181,10 @@ loop:
 			r1 := sub1Received.Load()
 			r2 := sub2Received.Load()
 			var loss1, loss2 float64
-			if s1 > 0 {
+			if s1 > 0 && s1 >= r1 {
 				loss1 = float64(s1-r1) / float64(s1) * 100
 			}
-			if s2 > 0 {
+			if s2 > 0 && s2 >= r2 {
 				loss2 = float64(s2-r2) / float64(s2) * 100
 			}
 
