@@ -143,8 +143,8 @@ prism/
 **ゴール**: WebSocket に加えて gRPC シグナリングエンドポイントを提供する
 **完動品としての価値**: gRPC 対応のネイティブクライアントから SFU に接続可能
 
-- [ ] Proto 定義 + gRPC サーバー: 依存追加（`google.golang.org/grpc`, `google.golang.org/protobuf`）、`api/proto/signaling.proto`、`internal/server/grpc.go`（アダプターパターンで Room/Router コアを共有）
-- [ ] gRPC 認証 + テスト: JWT をメタデータで受け渡し、gRPC シグナリングの結合テスト
+- [x] Proto 定義 + gRPC サーバー: 依存追加（`google.golang.org/grpc`, `google.golang.org/protobuf`）、`api/proto/signaling.proto`、`internal/server/grpc.go`（アダプターパターンで Room/Router コアを共有）
+- [x] gRPC 認証 + テスト: JWT をメタデータで受け渡し、gRPC シグナリングの結合テスト
 
 ## v0.13 — データチャネル中継
 
