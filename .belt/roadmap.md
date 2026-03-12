@@ -51,9 +51,9 @@ prism/
 **ゴール**: E2E テスト基盤を構築し、SSRC/SeqNum/Timestamp リライトを実装する
 **完動品としての価値**: SFU として正しいメディアストリーム識別子を持つパケットを送出でき、自動テストで品質が検証される
 
-- [ ] E2E テスト基盤: 依存追加（`go.uber.org/goleak`）、`e2e/testutil/peerconn.go`（ローカル PeerConnection ペア生成、SFU プロセス内起動、httptest.Server 使用）、`e2e/testutil/packet.go`（テストパケット生成）、`e2e/testutil/assertions.go`（AssertSeqNumContinuity, AssertTimestampMonotonic, AssertSSRCRewritten, AssertPayloadMatch）、goleak 統合
-- [ ] SSRC/SeqNum/Timestamp リライト: `internal/rewriter/rewriter.go`（SSRC 差し替え、SeqNum リマップ、Timestamp オフセット、uint16 ラップアラウンド対応）、`internal/track/receiver.go`（TrackReceiver インターフェース）、`internal/track/sender.go`（TrackSender インターフェース、Rewriter 経由書き込み）、Router 更新
-- [ ] E2E テスト: `e2e/basic_test.go`（Opus パススルー + SSRC リライト + SeqNum 連続性 + ラップアラウンド検証）。テストマトリクス #1, #2, #10 が通過すること
+- [x] E2E テスト基盤: 依存追加（`go.uber.org/goleak`）、`e2e/testutil/peerconn.go`（ローカル PeerConnection ペア生成、SFU プロセス内起動、httptest.Server 使用）、`e2e/testutil/packet.go`（テストパケット生成）、`e2e/testutil/assertions.go`（AssertSeqNumContinuity, AssertTimestampMonotonic, AssertSSRCRewritten, AssertPayloadMatch）、goleak 統合
+- [x] SSRC/SeqNum/Timestamp リライト: `internal/rewriter/rewriter.go`（SSRC 差し替え、SeqNum リマップ、Timestamp オフセット、uint16 ラップアラウンド対応）、`internal/track/receiver.go`（TrackReceiver インターフェース）、`internal/track/sender.go`（TrackSender インターフェース、Rewriter 経由書き込み）、Router 更新
+- [x] E2E テスト: `e2e/basic_test.go`（Opus パススルー + SSRC リライト + SeqNum 連続性 + ラップアラウンド検証）。テストマトリクス #1, #2, #10 が通過すること
 
 ## v0.3 — H.264 映像転送 + 複数コーデック対応
 
