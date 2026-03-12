@@ -408,6 +408,33 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 
+		case signaling.TypeSVCLayer:
+			if !joined {
+				sendError(ctx, wsConn, "not_joined", "must join a room before sending svc_layer")
+				continue
+			}
+
+			var payload signaling.SVCLayerPayload
+			if err := json.Unmarshal(msg.Payload, &payload); err != nil {
+				sendError(ctx, wsConn, "invalid_payload", "invalid svc_layer payload")
+				continue
+			}
+			if payload.MaxSpatialLayer > 3 {
+				slog.Error("svc_layer: maxSpatialLayer out of range", "maxSpatialLayer", payload.MaxSpatialLayer)
+				sendError(ctx, wsConn, "invalid_layer", "maxSpatialLayer must be <= 3")
+				continue
+			}
+			if payload.MaxTemporalLayer > 7 {
+				slog.Error("svc_layer: maxTemporalLayer out of range", "maxTemporalLayer", payload.MaxTemporalLayer)
+				sendError(ctx, wsConn, "invalid_layer", "maxTemporalLayer must be <= 7")
+				continue
+			}
+			if currentRoom != nil {
+				if err := currentRoom.SetSVCTarget(payload.TrackID, uint8(payload.MaxSpatialLayer), uint8(payload.MaxTemporalLayer)); err != nil {
+					slog.Warn("SetSVCTarget failed", "trackID", payload.TrackID, "error", err)
+				}
+			}
+
 		default:
 			slog.Warn("unknown message type", "type", msg.Type)
 			sendError(ctx, wsConn, "unknown_type", fmt.Sprintf("unknown message type: %s", msg.Type))

@@ -11,6 +11,7 @@ const (
 	TypePeerJoined = "peer_joined"
 	TypePeerLeft   = "peer_left"
 	TypeLayer      = "layer"
+	TypeSVCLayer   = "svc_layer"
 )
 
 // PeerEventPayload is sent when a peer joins or leaves a room.
@@ -56,4 +57,11 @@ type ErrorPayload struct {
 type LayerPayload struct {
 	TrackID string `json:"track_id"`
 	Layer   string `json:"layer"` // "low", "mid", "high"
+}
+
+// SVCLayerPayload is sent by a client to set the SVC layer target for a VP9 track.
+type SVCLayerPayload struct {
+	TrackID          string `json:"track_id"`
+	MaxSpatialLayer  int    `json:"max_spatial_layer"`
+	MaxTemporalLayer int    `json:"max_temporal_layer"`
 }
