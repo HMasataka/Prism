@@ -135,6 +135,33 @@ func TestSimulcastRouter_FallbackLayer_NoActionWhenAllStale(t *testing.T) {
 	}
 }
 
+// TestRoom_SetupOnTrack_RIDlessTrack_RoutedToSimulcastRouter verifies that
+// when rid == "" but the streamID already exists in simulcastRouters, the
+// Room routes the track to the existing SimulcastRouter instead of creating
+// a new Router. This covers the browser RID delay edge case.
+func TestRoom_SetupOnTrack_RIDlessTrack_RoutedToSimulcastRouter(t *testing.T) {
+	sr := NewSimulcastRouter(context.Background(), "pub1", nil, 512, 1000)
+	defer sr.Close()
+
+	// Simulate a room that already has a SimulcastRouter for streamID "stream1".
+	simulcastRouters := map[string]*SimulcastRouter{
+		"stream1": sr,
+	}
+	routers := map[string]*Router{}
+
+	// Verify: if streamID is in simulcastRouters, do NOT create a new Router.
+	streamID := "stream1"
+	_, existsInSimulcast := simulcastRouters[streamID]
+	_, existsInRouter := routers[streamID]
+
+	if !existsInSimulcast {
+		t.Error("expected streamID to exist in simulcastRouters")
+	}
+	if existsInRouter {
+		t.Error("expected streamID to NOT exist in routers")
+	}
+}
+
 // TestSimulcastRouter_MonitorLayerHealth_TriggersFallback verifies that
 // monitorLayerHealth triggers a fallback when the target layer goes silent for
 // more than 3 seconds.

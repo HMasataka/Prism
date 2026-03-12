@@ -484,11 +484,27 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 		slog.Info("OnTrack received", "roomID", r.ID, "peerID", peer.ID, "trackID", trackID, "rid", rid)
 
 		if rid == "" {
+			// RID が空の場合でも streamID が既存の simulcastRouters に存在する場合は
+			// SimulcastRouter にレイヤーとして追加する（ブラウザによる RID 遅延対応）。
+			streamID := remote.StreamID()
+			r.mu.RLock()
+			sr, existsInSimulcast := r.simulcastRouters[streamID]
+			r.mu.RUnlock()
+			if existsInSimulcast {
+				slog.Info("OnTrack: rid is empty but streamID exists in simulcastRouters, adding as layer",
+					"roomID", r.ID, "peerID", peer.ID, "trackID", trackID, "streamID", streamID)
+				if err := sr.AddLayer("", remote); err != nil {
+					slog.Warn("AddLayer failed for rid-less track", "streamID", streamID, "error", err)
+				}
+				go sr.ForwardPackets(remote)
+				return
+			}
+
 			// Non-simulcast: use the existing Router logic.
 			trackLocal, err := webrtc.NewTrackLocalStaticRTP(
 				remote.Codec().RTPCodecCapability,
 				trackID,
-				remote.StreamID(),
+				streamID,
 			)
 			if err != nil {
 				slog.Error("failed to create local track", "error", err)
@@ -527,7 +543,11 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 			for _, other := range otherPeers {
 				sender, err := other.SubscriberPC.AddTrack(trackLocal)
 				if err != nil {
-					slog.Error("failed to add track to subscriber PC", "peerID", other.ID, "error", err)
+					slog.Error("failed to add track to subscriber PC",
+						"peerID", other.ID,
+						"error", err,
+						"codec", remote.Codec().RTPCodecCapability.MimeType,
+						"payloadType", remote.PayloadType())
 					continue
 				}
 				router.AddSender(other.ID, trackLocal)
@@ -599,7 +619,11 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 			for _, other := range otherPeers {
 				sender, err := other.SubscriberPC.AddTrack(trackLocal)
 				if err != nil {
-					slog.Error("failed to add simulcast track", "peerID", other.ID, "error", err)
+					slog.Error("failed to add simulcast track",
+						"peerID", other.ID,
+						"error", err,
+						"codec", remote.Codec().RTPCodecCapability.MimeType,
+						"payloadType", remote.PayloadType())
 					continue
 				}
 				sr.AddSender(other.ID, trackLocal)
