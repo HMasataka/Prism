@@ -60,9 +60,9 @@ prism/
 **ゴール**: H.264 映像と Opus 音声を同時に中継する。AV1 パススルーにも対応
 **完動品としての価値**: 映像と音声を含む 1:1 ビデオ通話が SFU 経由で成立する
 
-- [ ] コーデック対応拡張: MediaEngine にコーデック登録（H.264, VP9, AV1, Opus）、`pkg/config` に `CodecConfig` 追加（有効コーデック制限可能）、SDP コーデックネゴシエーション実装
-- [ ] H.264 映像パススルー + AV1 パススルー: `internal/codec/h264/simulcast.go`（H.264 パケット基本処理、Simulcast はまだなし）、AV1 パススルー（SVC なし RTP 転送）
-- [ ] E2E テスト + ブラウザクライアント: `e2e/basic_test.go` 拡張（H.264 映像パケット転送、映像+音声同時転送）、`web/client.html`（手動テスト用最小 HTML/JS クライアント）。テストマトリクス #3 が通過すること
+- [x] コーデック対応拡張: MediaEngine にコーデック登録（H.264, VP9, AV1, Opus）、`pkg/config` に `CodecConfig` 追加（有効コーデック制限可能）、SDP コーデックネゴシエーション実装
+- [x] H.264 映像パススルー + AV1 パススルー: `internal/codec/h264/simulcast.go`（H.264 パケット基本処理、Simulcast はまだなし）、AV1 パススルー（SVC なし RTP 転送）
+- [x] E2E テスト + ブラウザクライアント: `e2e/basic_test.go` 拡張（H.264 映像パケット転送、映像+音声同時転送）、`web/client.html`（手動テスト用最小 HTML/JS クライアント）。テストマトリクス #3 が通過すること
 
 ## v0.4 — N:N ルーム + 参加者ライフサイクル
 
