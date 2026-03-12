@@ -15,6 +15,9 @@ type Peer struct {
 	ID           string
 	PublisherPC  *webrtc.PeerConnection
 	SubscriberPC *webrtc.PeerConnection
+	// CanPublish indicates whether the peer is allowed to publish media.
+	// When auth is disabled it defaults to true.
+	CanPublish bool
 	// SendMessage is injected by the server layer when creating the Peer.
 	// It writes a SignalingMessage to the underlying WebSocket connection.
 	SendMessage func(msg signaling.SignalingMessage) error

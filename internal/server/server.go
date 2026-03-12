@@ -10,6 +10,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/HMasataka/Prism/internal/auth"
 	"github.com/HMasataka/Prism/internal/room"
 	"github.com/HMasataka/Prism/internal/signaling"
 	"github.com/HMasataka/Prism/internal/track"
@@ -24,6 +25,7 @@ type Server struct {
 	cfg         *config.ServerConfig
 	roomManager *room.RoomManager
 	httpServer  *http.Server
+	verifier    auth.Verifier
 }
 
 // NewServer creates a Server with the given configuration and room manager.
@@ -31,6 +33,9 @@ func NewServer(cfg *config.ServerConfig, rm *room.RoomManager) *Server {
 	s := &Server{
 		cfg:         cfg,
 		roomManager: rm,
+	}
+	if cfg.Auth.Enabled {
+		s.verifier = auth.NewJWTVerifier(cfg.Auth.Secret)
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", s.handleWebSocket)
@@ -142,6 +147,24 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
+			canPublish := true
+			if s.verifier != nil {
+				claims, err := s.verifier.Verify(payload.Token)
+				if err != nil {
+					slog.Warn("authentication failed", "error", err)
+					sendError(ctx, wsConn, "authentication_failed", "invalid or missing token")
+					wsConn.Close(websocket.StatusPolicyViolation, "authentication failed")
+					return
+				}
+				if claims.RoomID != payload.RoomID {
+					slog.Warn("room_id mismatch", "claimsRoomID", claims.RoomID, "payloadRoomID", payload.RoomID)
+					sendError(ctx, wsConn, "authentication_failed", "token room_id does not match")
+					wsConn.Close(websocket.StatusPolicyViolation, "authentication failed")
+					return
+				}
+				canPublish = claims.CanPublish
+			}
+
 			rm, err := s.roomManager.GetOrCreate(payload.RoomID)
 			if err != nil {
 				slog.Error("failed to get or create room", "roomID", payload.RoomID, "error", err)
@@ -152,6 +175,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 			peerID := generateID()
 			peer = room.NewPeer(ctx, peerID)
+			peer.CanPublish = canPublish
 			peer.SendMessage = func(m signaling.SignalingMessage) error {
 				return wsjson.Write(peer.Context(), wsConn, m)
 			}
@@ -273,6 +297,11 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			var pc *webrtc.PeerConnection
 			switch payload.Target {
 			case "publisher":
+				if !peer.CanPublish {
+					slog.Warn("publish denied", "peerID", peer.ID)
+					sendError(ctx, wsConn, "publish_denied", "peer is not allowed to publish")
+					continue
+				}
 				pc = peer.PublisherPC
 			case "subscriber":
 				pc = peer.SubscriberPC

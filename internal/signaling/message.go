@@ -28,6 +28,7 @@ type SignalingMessage struct {
 // JoinPayload is sent when a client joins a room.
 type JoinPayload struct {
 	RoomID string `json:"room_id"`
+	Token  string `json:"token,omitempty"`
 }
 
 // SDPPayload carries an SDP offer or answer.

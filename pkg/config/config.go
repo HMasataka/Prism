@@ -38,6 +38,14 @@ type RoomConfig struct {
 	MaxPeers int
 }
 
+// AuthConfig holds JWT authentication configuration.
+// Enabled controls whether JWT auth is required for joining rooms.
+// Secret is the HMAC signing secret used to verify tokens.
+type AuthConfig struct {
+	Enabled bool
+	Secret  string
+}
+
 // ServerConfig holds configuration for the server.
 type ServerConfig struct {
 	Addr       string
@@ -46,6 +54,7 @@ type ServerConfig struct {
 	Room       RoomConfig
 	Buffer     BufferConfig
 	RTCP       RTCPConfig
+	Auth       AuthConfig
 }
 
 // DefaultConfig returns a ServerConfig with default values.
@@ -70,5 +79,6 @@ func DefaultConfig() ServerConfig {
 			PLIThrottleInterval: time.Second,
 			NACKRateLimit:       100,
 		},
+		Auth: AuthConfig{Enabled: false},
 	}
 }
