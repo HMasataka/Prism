@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"github.com/HMasataka/Prism/internal/signaling"
 	intturn "github.com/HMasataka/Prism/internal/turn"
 	"github.com/HMasataka/Prism/pkg/config"
+	"github.com/coder/websocket/wsjson"
 	"github.com/pion/interceptor"
 	"github.com/pion/rtp"
 	"github.com/pion/turn/v4"
@@ -121,6 +123,54 @@ func newRelayOpusAPI(t *testing.T, turnPort int, authSecret string) (*webrtc.API
 		webrtc.WithInterceptorRegistry(reg),
 	)
 	return api, pcCfg
+}
+
+// TestJoinResponseICEServers verifies that the join_response message includes
+// TURN credentials when the SFU is configured with a TURN auth secret and URL.
+func TestJoinResponseICEServers(t *testing.T) {
+	srvURL, turnPort, cleanup := setupTURNSFU(t)
+	defer cleanup()
+
+	ws := wsConnect(t, srvURL)
+
+	// Send join request.
+	joinRoom(t, ws, "ice-servers-test-room")
+
+	// Read the first message, which must be join_response.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var msg signaling.SignalingMessage
+	if err := wsjson.Read(ctx, ws, &msg); err != nil {
+		t.Fatalf("TestJoinResponseICEServers: read join_response: %v", err)
+	}
+	if msg.Type != signaling.TypeJoinResponse {
+		t.Fatalf("TestJoinResponseICEServers: expected %q message, got %q", signaling.TypeJoinResponse, msg.Type)
+	}
+
+	var resp signaling.JoinResponsePayload
+	if err := json.Unmarshal(msg.Payload, &resp); err != nil {
+		t.Fatalf("TestJoinResponseICEServers: unmarshal payload: %v", err)
+	}
+
+	// Find the TURN entry among the ICE servers.
+	turnURL := fmt.Sprintf("turn:127.0.0.1:%d", turnPort)
+	var found bool
+	for _, srv := range resp.ICEServers {
+		for _, u := range srv.URLs {
+			if u == turnURL {
+				found = true
+				if srv.Username == "" {
+					t.Error("TestJoinResponseICEServers: TURN entry has empty username")
+				}
+				if srv.Credential == "" {
+					t.Error("TestJoinResponseICEServers: TURN entry has empty credential")
+				}
+			}
+		}
+	}
+	if !found {
+		t.Errorf("TestJoinResponseICEServers: TURN URL %q not found in ice_servers: %v", turnURL, resp.ICEServers)
+	}
 }
 
 // TestTURNRelayE2E verifies that two peers can exchange media exclusively

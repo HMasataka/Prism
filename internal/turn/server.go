@@ -13,7 +13,8 @@ import (
 // TURNServer wraps a pion/turn server with its underlying UDP connection.
 type TURNServer struct {
 	server *turn.Server
-	conn   net.PacketConn
+	// conn is owned by turn.Server; Close is handled by server.Close(). Retained only for Port().
+	conn net.PacketConn
 }
 
 // NewTURNServer creates a new TURN server from the given configuration.

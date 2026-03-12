@@ -48,9 +48,6 @@ func TestTURNServerStartStop(t *testing.T) {
 		done <- srv.Start(ctx)
 	}()
 
-	// Give the server a moment to start.
-	time.Sleep(20 * time.Millisecond)
-
 	cancel()
 
 	select {
@@ -112,6 +109,57 @@ func TestTURNAuthValid(t *testing.T) {
 		t.Fatalf("Allocate with valid credentials failed: %v", err)
 	}
 	defer relayConn.Close()
+}
+
+func TestTURNAuthExpired(t *testing.T) {
+	cfg := newTestConfig(t)
+	srv, err := internalturn.NewTURNServer(cfg)
+	if err != nil {
+		t.Fatalf("NewTURNServer: %v", err)
+	}
+	defer func() {
+		if err := srv.Close(); err != nil {
+			t.Logf("Close: %v", err)
+		}
+	}()
+
+	port := srv.Port()
+	turnAddr := fmt.Sprintf("127.0.0.1:%d", port)
+
+	// Generate credentials with a negative TTL so the timestamp is already in the past.
+	username, password, err := turn.GenerateLongTermTURNRESTCredentials(cfg.AuthSecret, "testuser", -time.Second)
+	if err != nil {
+		t.Fatalf("GenerateLongTermTURNRESTCredentials: %v", err)
+	}
+
+	conn, err := net.ListenPacket("udp4", "127.0.0.1:0") //nolint:noctx
+	if err != nil {
+		t.Fatalf("ListenPacket: %v", err)
+	}
+	defer conn.Close()
+
+	client, err := turn.NewClient(&turn.ClientConfig{
+		TURNServerAddr: turnAddr,
+		Username:       username,
+		Password:       password,
+		Realm:          cfg.Realm,
+		Conn:           conn,
+		// Short RTO to fail quickly.
+		RTO: 200 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("turn.NewClient: %v", err)
+	}
+	defer client.Close()
+
+	if err := client.Listen(); err != nil {
+		t.Fatalf("client.Listen: %v", err)
+	}
+
+	_, err = client.Allocate()
+	if err == nil {
+		t.Fatal("expected Allocate to fail with expired credentials, but it succeeded")
+	}
 }
 
 func TestTURNAuthInvalid(t *testing.T) {

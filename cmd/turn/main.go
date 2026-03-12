@@ -32,11 +32,15 @@ func main() {
 	if v := os.Getenv("PRISM_TURN_MIN_PORT"); v != "" {
 		if n, err := strconv.ParseUint(v, 10, 16); err == nil {
 			cfg.TURN.MinPort = uint16(n)
+		} else {
+			slog.Warn("invalid PRISM_TURN_MIN_PORT, using default", "value", v, "error", err)
 		}
 	}
 	if v := os.Getenv("PRISM_TURN_MAX_PORT"); v != "" {
 		if n, err := strconv.ParseUint(v, 10, 16); err == nil {
 			cfg.TURN.MaxPort = uint16(n)
+		} else {
+			slog.Warn("invalid PRISM_TURN_MAX_PORT, using default", "value", v, "error", err)
 		}
 	}
 	if v := os.Getenv("PRISM_TURN_CREDENTIAL_TTL"); v != "" {
