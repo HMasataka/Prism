@@ -11,7 +11,9 @@ const (
 	TypePeerJoined = "peer_joined"
 	TypePeerLeft   = "peer_left"
 	TypeLayer      = "layer"
-	TypeSVCLayer   = "svc_layer"
+	TypeSVCLayer          = "svc_layer"
+	TypeRecordingStarted  = "recording_started"
+	TypeRecordingStopped  = "recording_stopped"
 )
 
 // PeerEventPayload is sent when a peer joins or leaves a room.
@@ -65,4 +67,10 @@ type SVCLayerPayload struct {
 	TrackID          string `json:"track_id"`
 	MaxSpatialLayer  int    `json:"max_spatial_layer"`
 	MaxTemporalLayer int    `json:"max_temporal_layer"`
+}
+
+// RecordingEventPayload is sent when a recording starts or stops in a room.
+type RecordingEventPayload struct {
+	RoomID string `json:"room_id"`
+	Reason string `json:"reason,omitempty"`
 }
