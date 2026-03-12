@@ -10,6 +10,7 @@ import (
 	"github.com/HMasataka/Prism/internal/bwe"
 	"github.com/HMasataka/Prism/internal/codec/av1"
 	"github.com/HMasataka/Prism/internal/codec/vp9"
+	"github.com/HMasataka/Prism/internal/datachannel"
 	rtcphandler "github.com/HMasataka/Prism/internal/rtcp"
 	"github.com/HMasataka/Prism/internal/signaling"
 	"github.com/HMasataka/Prism/internal/track"
@@ -45,6 +46,7 @@ type Room struct {
 	api              *webrtc.API
 	cfg              *config.ServerConfig
 	bweRegistry      *bwe.BWERegistry
+	dcRelay          *datachannel.Relay
 }
 
 // videoRTCPFeedback is the standard set of RTCP feedback messages for video codecs.
@@ -196,6 +198,7 @@ func NewRoom(id string, cfg *config.ServerConfig, parentCtx context.Context) (*R
 		r.bweRegistry = bwe.NewBWERegistry()
 		r.setupBWEListener()
 	}
+	r.dcRelay = datachannel.NewRelay(datachannel.AllowAll)
 	return r, nil
 }
 
@@ -382,6 +385,7 @@ func (r *Room) RemovePeer(peerID string) {
 	}
 	peer.Close()
 	delete(r.peers, peerID)
+	r.dcRelay.RemovePeer(peerID)
 	slog.Info("peer removed", "roomID", r.ID, "peerID", peerID)
 
 	if r.bweRegistry != nil {
@@ -537,6 +541,17 @@ func (r *Room) SubscribeExistingTracks(peer *Peer) error {
 			rtcpHandler := r.rtcpHandlerForPeer(pubID, pubPeer.PublisherPC)
 			go readSubscriberRTCP(sender, e.sr, rtcpHandler, peer.ID)
 		}
+	}
+
+	// Subscribe to existing DataChannel labels.
+	for _, label := range r.dcRelay.ActiveLabels() {
+		subDC, err := peer.SubscriberPC.CreateDataChannel(label, nil)
+		if err != nil {
+			slog.Error("SubscribeExistingTracks: failed to create data channel",
+				"peerID", peer.ID, "label", label, "error", err)
+			continue
+		}
+		r.dcRelay.RegisterSubscriberChannel(peer.ID, label, subDC)
 	}
 
 	offer, err := peer.SubscriberPC.CreateOffer(nil)
@@ -798,5 +813,71 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 		}
 
 		go sr.ForwardPackets(remote)
+	})
+}
+
+// SetupOnDataChannel registers the OnDataChannel callback on the Peer's Publisher PC.
+// When a DataChannel arrives from the publisher, it is broadcast to all other peers'
+// Subscriber PCs via the dcRelay.
+func (r *Room) SetupOnDataChannel(peer *Peer) {
+	peer.PublisherPC.OnDataChannel(func(dc *webrtc.DataChannel) {
+		label := dc.Label()
+		if !r.dcRelay.Filter(label) {
+			return
+		}
+		r.dcRelay.AddActiveLabel(label)
+
+		dc.OnMessage(func(msg webrtc.DataChannelMessage) {
+			r.dcRelay.Broadcast(peer.ID, label, msg)
+		})
+
+		// Take a snapshot of current peers under RLock to avoid holding the
+		// lock while calling CreateDataChannel (which may block).
+		r.mu.RLock()
+		type peerEntry struct {
+			id string
+			p  *Peer
+		}
+		otherPeers := make([]peerEntry, 0, len(r.peers))
+		for id, p := range r.peers {
+			if id != peer.ID {
+				otherPeers = append(otherPeers, peerEntry{id: id, p: p})
+			}
+		}
+		r.mu.RUnlock()
+
+		for _, entry := range otherPeers {
+			subDC, err := entry.p.SubscriberPC.CreateDataChannel(label, nil)
+			if err != nil {
+				slog.Error("SetupOnDataChannel: failed to create data channel",
+					"peerID", entry.id, "label", label, "error", err)
+				continue
+			}
+			r.dcRelay.RegisterSubscriberChannel(entry.id, label, subDC)
+
+			offer, err := entry.p.SubscriberPC.CreateOffer(nil)
+			if err != nil {
+				slog.Error("SetupOnDataChannel: failed to create offer", "peerID", entry.id, "error", err)
+				continue
+			}
+			if err := entry.p.SubscriberPC.SetLocalDescription(offer); err != nil {
+				slog.Error("SetupOnDataChannel: failed to set local description", "peerID", entry.id, "error", err)
+				continue
+			}
+			if entry.p.SendMessage != nil {
+				payload, _ := json.Marshal(signaling.SDPPayload{
+					SDP:    offer.SDP,
+					Type:   "offer",
+					Target: "subscriber",
+				})
+				msg := signaling.SignalingMessage{
+					Type:    signaling.TypeOffer,
+					Payload: payload,
+				}
+				if err := entry.p.SendMessage(msg); err != nil {
+					slog.Error("SetupOnDataChannel: failed to send offer", "peerID", entry.id, "error", err)
+				}
+			}
+		}
 	})
 }
