@@ -87,9 +87,9 @@ prism/
 **ゴール**: NACK によるパケット再送と PLI/FIR の転送・スロットルを実装する
 **完動品としての価値**: パケットロスに対する自動復帰が動作し、映像品質が安定する
 
-- [ ] RTP バッファ + NACK 処理: 依存追加（`golang.org/x/time/rate`）、`internal/buffer/rtpbuffer.go`（RTP リングバッファ、`pkg/config` に `BufferConfig` 追加: デフォルト 512 パケット / 2MB 上限）、`internal/buffer/nack.go`（NACKHandler: バッファ検索 + Rewriter 経由再送、レート制限、ラップアラウンド対応、攻撃耐性）
-- [ ] RTCP ハンドラ: `internal/rtcp/handler.go`（PLI スロットル: デフォルト 1 秒間隔、FIR SeqNum 重複排除）、`pkg/config` に `RTCPConfig` 追加、NACK 失敗時の PLI フォールバック、Publisher 帯域低下時の下位レイヤー自動フォールバック（パケット停止タイムアウト検知）
-- [ ] E2E テスト: `e2e/nack_test.go`（人工 5% ロス下で再送成功率 99%）、`e2e/rtcp_test.go`（PLI フォールバック: 2 秒以内にキーフレーム到着）。テストマトリクス #6, #7 が通過すること
+- [x] RTP バッファ + NACK 処理: 依存追加（`golang.org/x/time/rate`）、`internal/buffer/rtpbuffer.go`（RTP リングバッファ、`pkg/config` に `BufferConfig` 追加: デフォルト 512 パケット / 2MB 上限）、`internal/buffer/nack.go`（NACKHandler: バッファ検索 + Rewriter 経由再送、レート制限、ラップアラウンド対応、攻撃耐性）
+- [x] RTCP ハンドラ: `internal/rtcp/handler.go`（PLI スロットル: デフォルト 1 秒間隔、FIR SeqNum 重複排除）、`pkg/config` に `RTCPConfig` 追加、NACK 失敗時の PLI フォールバック、Publisher 帯域低下時の下位レイヤー自動フォールバック（パケット停止タイムアウト検知）
+- [x] E2E テスト: `e2e/nack_test.go`（人工 5% ロス下で再送成功率 99%）、`e2e/rtcp_test.go`（PLI フォールバック: 2 秒以内にキーフレーム到着）。テストマトリクス #6, #7 が通過すること
 
 ## v0.7 — VP9 SVC レイヤーフィルタリング
 
