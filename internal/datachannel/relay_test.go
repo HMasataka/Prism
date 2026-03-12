@@ -105,7 +105,7 @@ func newConnectedDCPair(t *testing.T, label string) dcPair {
 // TestBroadcastExcludesSender verifies that the sender does not receive its
 // own broadcast message.
 func TestBroadcastExcludesSender(t *testing.T) {
-	relay := NewRelay(nil)
+	relay := NewRelay()
 
 	pair := newConnectedDCPair(t, "chat")
 
@@ -137,7 +137,7 @@ func TestBroadcastExcludesSender(t *testing.T) {
 // TestBroadcastLabelIsolation verifies that a message sent on label "chat"
 // does not reach a DataChannel registered under label "control".
 func TestBroadcastLabelIsolation(t *testing.T) {
-	relay := NewRelay(nil)
+	relay := NewRelay()
 
 	chatPair := newConnectedDCPair(t, "chat")
 	controlPair := newConnectedDCPair(t, "control")
@@ -183,7 +183,7 @@ func TestBroadcastLabelIsolation(t *testing.T) {
 // TestRemovePeer verifies that after RemovePeer, Broadcast does not deliver
 // messages to the removed peer.
 func TestRemovePeer(t *testing.T) {
-	relay := NewRelay(nil)
+	relay := NewRelay()
 
 	removedPair := newConnectedDCPair(t, "chat")
 	remainingPair := newConnectedDCPair(t, "chat")
@@ -229,7 +229,7 @@ func TestRemovePeer(t *testing.T) {
 
 // TestActiveLabels verifies AddActiveLabel and ActiveLabels.
 func TestActiveLabels(t *testing.T) {
-	relay := NewRelay(nil)
+	relay := NewRelay()
 
 	if labels := relay.ActiveLabels(); len(labels) != 0 {
 		t.Errorf("expected empty labels, got %v", labels)
@@ -249,12 +249,12 @@ func TestActiveLabels(t *testing.T) {
 	}
 }
 
-// TestAllowAllFilter verifies that AllowAll always returns true.
+// TestAllowAllFilter verifies that allowAll always returns true.
 func TestAllowAllFilter(t *testing.T) {
 	cases := []string{"", "chat", "control", "a", "very-long-label-name"}
 	for _, label := range cases {
-		if !AllowAll(label) {
-			t.Errorf("AllowAll(%q) returned false, want true", label)
+		if !allowAll(label) {
+			t.Errorf("allowAll(%q) returned false, want true", label)
 		}
 	}
 }

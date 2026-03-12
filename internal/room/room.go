@@ -199,7 +199,7 @@ func NewRoom(id string, cfg *config.ServerConfig, parentCtx context.Context) (*R
 		r.bweRegistry = bwe.NewBWERegistry()
 		r.setupBWEListener()
 	}
-	r.dcRelay = datachannel.NewRelay(datachannel.AllowAll)
+	r.dcRelay = datachannel.NewRelay()
 	return r, nil
 }
 
@@ -506,7 +506,7 @@ func (r *Room) SubscribeExistingTracks(peer *Peer) error {
 	}
 	r.mu.RUnlock()
 
-	if len(entries) == 0 && len(srEntries) == 0 {
+	if len(entries) == 0 && len(srEntries) == 0 && len(r.dcRelay.ActiveLabels()) == 0 {
 		return nil
 	}
 
@@ -826,11 +826,11 @@ func (r *Room) SetupOnDataChannel(peer *Peer) {
 		if !r.dcRelay.Filter(label) {
 			return
 		}
-		r.dcRelay.AddActiveLabel(label)
-
 		dc.OnMessage(func(msg webrtc.DataChannelMessage) {
 			r.dcRelay.Broadcast(peer.ID, label, msg)
 		})
+
+		r.dcRelay.AddActiveLabel(label)
 
 		// Take a snapshot of current peers under RLock to avoid holding the
 		// lock while calling CreateDataChannel (which may block).
@@ -874,25 +874,32 @@ func (r *Room) sendSubscriberOfferWhenStable(p *Peer, peerID string) {
 	p.renego.Lock()
 	defer p.renego.Unlock()
 
-	const maxWait = 5 * time.Second
-	const pollInterval = 20 * time.Millisecond
-	deadline := time.NewTimer(maxWait)
-	defer deadline.Stop()
-	poll := time.NewTicker(pollInterval)
-	defer poll.Stop()
-
-waitLoop:
-	for {
+	// Wait for stable signaling state using a callback instead of polling.
+	if p.SubscriberPC.SignalingState() != webrtc.SignalingStateStable {
+		stableCh := make(chan struct{}, 1)
+		p.SubscriberPC.OnSignalingStateChange(func(state webrtc.SignalingState) {
+			if state == webrtc.SignalingStateStable {
+				select {
+				case stableCh <- struct{}{}:
+				default:
+				}
+			}
+		})
+		// Re-check after registering callback to avoid race.
 		if p.SubscriberPC.SignalingState() == webrtc.SignalingStateStable {
-			break waitLoop
-		}
-		select {
-		case <-p.Context().Done():
-			return
-		case <-deadline.C:
-			slog.Warn("sendSubscriberOfferWhenStable: timed out waiting for stable state", "peerID", peerID)
-			return
-		case <-poll.C:
+			// Already stable, proceed.
+		} else {
+			const maxWait = 5 * time.Second
+			timer := time.NewTimer(maxWait)
+			defer timer.Stop()
+			select {
+			case <-p.Context().Done():
+				return
+			case <-timer.C:
+				slog.Warn("sendSubscriberOfferWhenStable: timed out waiting for stable state", "peerID", peerID)
+				return
+			case <-stableCh:
+			}
 		}
 	}
 
@@ -925,7 +932,6 @@ waitLoop:
 		slog.Error("sendSubscriberOfferWhenStable: failed to set local description", "peerID", peerID, "error", err)
 		return
 	}
-	slog.Info("sendSubscriberOfferWhenStable: sent renegotiation offer", "peerID", peerID)
 	if p.SendMessage != nil {
 		payload, _ := json.Marshal(signaling.SDPPayload{
 			SDP:    offer.SDP,
@@ -938,6 +944,8 @@ waitLoop:
 		}
 		if err := p.SendMessage(msg); err != nil {
 			slog.Error("sendSubscriberOfferWhenStable: failed to send offer", "peerID", peerID, "error", err)
+			return
 		}
+		slog.Info("sendSubscriberOfferWhenStable: sent renegotiation offer", "peerID", peerID)
 	}
 }

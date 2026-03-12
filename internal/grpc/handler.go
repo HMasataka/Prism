@@ -127,6 +127,7 @@ func (s *GRPCServer) Signaling(stream signalingv1.SignalingService_SignalingServ
 			}
 
 			rm.SetupOnTrack(peer)
+			rm.SetupOnDataChannel(peer)
 
 			if err := rm.SubscribeExistingTracks(peer); err != nil {
 				slog.Warn("grpc: SubscribeExistingTracks failed", "peerID", peerID, "error", err)

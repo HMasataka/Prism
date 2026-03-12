@@ -8,12 +8,12 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-// LabelFilter is a predicate that decides whether a DataChannel label should
+// labelFilter is a predicate that decides whether a DataChannel label should
 // be relayed. Return true to allow, false to drop.
-type LabelFilter func(label string) bool
+type labelFilter func(label string) bool
 
-// AllowAll is a LabelFilter that permits every label.
-func AllowAll(_ string) bool { return true }
+// allowAll is a labelFilter that permits every label.
+func allowAll(_ string) bool { return true }
 
 // Relay performs fan-out DataChannel message delivery from a publisher to
 // all registered subscriber DataChannels. It is safe for concurrent use.
@@ -22,15 +22,13 @@ func AllowAll(_ string) bool { return true }
 type Relay struct {
 	mu           sync.RWMutex
 	channels     map[string]map[string]*webrtc.DataChannel
-	filter       LabelFilter
+	filter       labelFilter
 	activeLabels map[string]struct{}
 }
 
-// NewRelay returns a new Relay. If filter is nil, AllowAll is used.
-func NewRelay(filter LabelFilter) *Relay {
-	if filter == nil {
-		filter = AllowAll
-	}
+// NewRelay returns a new Relay with the default allow-all label filter.
+func NewRelay() *Relay {
+	filter := allowAll
 	return &Relay{
 		channels:     make(map[string]map[string]*webrtc.DataChannel),
 		filter:       filter,
