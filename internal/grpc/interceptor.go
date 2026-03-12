@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/HMasataka/Prism/internal/auth"
@@ -54,7 +55,8 @@ func authStreamInterceptor(verifier auth.Verifier) grpc.StreamServerInterceptor 
 
 		claims, err := verifier.Verify(token)
 		if err != nil {
-			return status.Errorf(codes.Unauthenticated, "invalid token: %v", err)
+			slog.Warn("grpc: token verification failed", "error", err)
+			return status.Error(codes.Unauthenticated, "invalid or expired token")
 		}
 
 		ctx := context.WithValue(ss.Context(), claimsKey{}, claims)

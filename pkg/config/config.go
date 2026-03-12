@@ -96,7 +96,7 @@ type ServerConfig struct {
 func DefaultConfig() ServerConfig {
 	return ServerConfig{
 		Addr:     ":8080",
-		GRPCAddr: ":50051",
+		GRPCAddr: "", // gRPC disabled by default; set PRISM_GRPC_ADDR to enable
 		ICEServers: []ICEServer{
 			{
 				URLs: []string{"stun:stun.l.google.com:19302"},

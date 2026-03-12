@@ -54,6 +54,7 @@ func main() {
 		}
 	}()
 
+	serverCount := 1
 	if cfg.GRPCAddr != "" {
 		grpcSrv := grpcserver.NewGRPCServer(&cfg, roomManager)
 		slog.Info("starting gRPC server", "addr", cfg.GRPCAddr)
@@ -64,22 +65,20 @@ func main() {
 				errCh <- nil
 			}
 		}()
+		serverCount = 2
+	}
 
-		// Wait for either server to finish or an error.
+	var exitCode int
+	for i := 0; i < serverCount; i++ {
 		if err := <-errCh; err != nil {
 			slog.Error("server error", "error", err)
 			stop()
-		}
-		// Wait for the second server to finish.
-		if err := <-errCh; err != nil {
-			slog.Error("server error", "error", err)
-		}
-	} else {
-		if err := <-errCh; err != nil {
-			slog.Error("server error", "error", err)
-			os.Exit(1)
+			exitCode = 1
 		}
 	}
 
 	slog.Info("server stopped")
+	if exitCode != 0 {
+		os.Exit(exitCode)
+	}
 }

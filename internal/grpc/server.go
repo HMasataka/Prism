@@ -38,6 +38,11 @@ func NewGRPCServer(cfg *config.ServerConfig, rm *room.RoomManager) *GRPCServer {
 			Time:    30 * time.Second,
 			Timeout: 10 * time.Second,
 		}),
+		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{
+			MinTime:             10 * time.Second,
+			PermitWithoutStream: false,
+		}),
+		grpc.MaxConcurrentStreams(100),
 	}
 
 	if cfg.Auth.Enabled {
@@ -74,11 +79,6 @@ func (s *GRPCServer) Start(ctx context.Context) error {
 	case err := <-errCh:
 		return err
 	}
-}
-
-// Stop gracefully stops the gRPC server.
-func (s *GRPCServer) Stop() {
-	s.server.GracefulStop()
 }
 
 // newSafeSend returns a goroutine-safe wrapper around stream.Send.

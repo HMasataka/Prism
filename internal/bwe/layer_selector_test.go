@@ -7,6 +7,14 @@ import (
 	"github.com/HMasataka/Prism/internal/track"
 )
 
+func defaultLayerSelectorConfig() LayerSelectorConfig {
+	return LayerSelectorConfig{
+		HysteresisUp:    1.2,
+		HysteresisDown:  0.8,
+		MinHoldDuration: 2 * time.Second,
+	}
+}
+
 func defaultSelector() *LayerSelector {
 	return NewLayerSelector(defaultLayerSelectorConfig())
 }

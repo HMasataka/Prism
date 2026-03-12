@@ -29,15 +29,6 @@ type LayerSelectorConfig struct {
 	MinHoldDuration time.Duration
 }
 
-// defaultLayerSelectorConfig returns a LayerSelectorConfig with default values.
-func defaultLayerSelectorConfig() LayerSelectorConfig {
-	return LayerSelectorConfig{
-		HysteresisUp:    1.2,
-		HysteresisDown:  0.8,
-		MinHoldDuration: 2 * time.Second,
-	}
-}
-
 // LayerSelector selects the optimal simulcast layer based on bandwidth
 // estimation using hysteresis to avoid rapid layer switching.
 type LayerSelector struct {
