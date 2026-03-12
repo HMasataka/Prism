@@ -209,6 +209,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 
 			rm.SetupOnTrack(peer)
+			rm.SetupOnDataChannel(peer)
 
 			if err := rm.SubscribeExistingTracks(peer); err != nil {
 				slog.Warn("SubscribeExistingTracks failed", "peerID", peerID, "error", err)
