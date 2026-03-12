@@ -11,6 +11,7 @@ type Rewriter struct {
 	tsOffset        uint32
 	firstTS         uint32
 	firstTSReceived bool
+	lastTS          uint32
 }
 
 // NewRewriter returns a Rewriter whose next SequenceNumber will be initialSeqNum.
@@ -35,4 +36,16 @@ func (r *Rewriter) Rewrite(pkt *rtp.Packet) {
 
 	// Rewrite the timestamp as an offset from the first packet's timestamp.
 	pkt.Header.Timestamp = pkt.Header.Timestamp - r.firstTS + r.tsOffset
+
+	// Track the last rewritten timestamp for layer switch continuity.
+	r.lastTS = pkt.Header.Timestamp
+}
+
+// SwitchLayer prepares the Rewriter for a layer switch. The next packet
+// received will establish a new timestamp baseline, and tsOffset is set to
+// lastTS+1 so the new layer's timestamps continue monotonically from the
+// previous layer's last rewritten timestamp.
+func (r *Rewriter) SwitchLayer() {
+	r.tsOffset = r.lastTS + 1
+	r.firstTSReceived = false
 }

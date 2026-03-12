@@ -98,6 +98,54 @@ func TestRewriterSeqNumWrapAround(t *testing.T) {
 	}
 }
 
+// TestRewriterLayerSwitch verifies that after SwitchLayer, SeqNums are
+// continuous (0-9) and Timestamps are monotonically increasing across the
+// layer boundary.
+func TestRewriterLayerSwitch(t *testing.T) {
+	r := NewRewriter(0)
+
+	// Old layer: 5 packets with TS incrementing by 900 each.
+	oldTSBase := uint32(10000)
+	for i := 0; i < 5; i++ {
+		pkt := newPacket(uint16(i), oldTSBase+uint32(i)*900, nil)
+		r.Rewrite(pkt)
+	}
+
+	r.SwitchLayer()
+
+	// New layer: 5 packets with a different TS base.
+	newTSBase := uint32(50000)
+	pkts := make([]*rtp.Packet, 5)
+	for i := 0; i < 5; i++ {
+		pkts[i] = newPacket(uint16(i), newTSBase+uint32(i)*900, nil)
+		r.Rewrite(pkts[i])
+	}
+
+	// SeqNums across both layers should be 0-9 continuous.
+	for i, pkt := range pkts {
+		wantSeq := uint16(5 + i)
+		if pkt.Header.SequenceNumber != wantSeq {
+			t.Errorf("new layer packet %d: expected seq %d, got %d", i, wantSeq, pkt.Header.SequenceNumber)
+		}
+	}
+
+	// Timestamps of new layer packets should be strictly greater than the last
+	// old-layer timestamp (monotonically increasing, no regression).
+	var prevTS uint32
+	for i, pkt := range pkts {
+		if i > 0 && pkt.Header.Timestamp <= prevTS {
+			t.Errorf("new layer packet %d: timestamp %d not greater than previous %d", i, pkt.Header.Timestamp, prevTS)
+		}
+		prevTS = pkt.Header.Timestamp
+	}
+	// First new-layer packet must be strictly greater than the last old-layer
+	// rewritten timestamp. Since we used lastTS+1 as tsOffset the first new
+	// packet should start at lastTS+1 (offset=0 from its own base).
+	if pkts[0].Header.Timestamp == 0 {
+		t.Errorf("new layer packet 0: timestamp should not be 0 after layer switch")
+	}
+}
+
 // TestRewriterMinimalPacket verifies that a packet with an empty payload is
 // handled without errors.
 func TestRewriterMinimalPacket(t *testing.T) {

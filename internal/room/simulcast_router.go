@@ -3,11 +3,13 @@ package room
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"sync"
 
 	"github.com/HMasataka/Prism/internal/track"
+	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 )
@@ -163,6 +165,41 @@ func (sr *SimulcastRouter) writeRTPPacket(original *rtp.Packet) {
 			slog.Warn("simulcast: failed to write RTP", "peerID", peerID, "error", err)
 		}
 	}
+}
+
+// SwitchLayer atomically switches the forwarding layer to newLayer. It
+// notifies all sender Rewriters so timestamps remain continuous, updates
+// targetLayer, and sends a PLI to the new layer's SSRC to request a keyframe.
+func (sr *SimulcastRouter) SwitchLayer(newLayer track.Layer) error {
+	sr.mu.Lock()
+	defer sr.mu.Unlock()
+
+	if newLayer == sr.targetLayer {
+		return nil
+	}
+
+	newSSRC, ok := sr.layerTable.SSRCForLayer(newLayer)
+	if !ok {
+		return fmt.Errorf("layer %d not available", newLayer)
+	}
+
+	// 1. 各 sender の Rewriter にレイヤー切替を通知
+	for _, entry := range sr.senders {
+		entry.rewriter.SwitchLayer()
+	}
+
+	// 2. targetLayer を更新
+	sr.targetLayer = newLayer
+
+	// 3. 新レイヤーの SSRC に PLI を送信
+	if sr.pubPC != nil {
+		pli := &rtcp.PictureLossIndication{MediaSSRC: newSSRC}
+		if err := sr.pubPC.WriteRTCP([]rtcp.Packet{pli}); err != nil {
+			slog.Warn("failed to send PLI", "ssrc", newSSRC, "error", err)
+		}
+	}
+
+	return nil
 }
 
 // Close cancels the SimulcastRouter's context, stopping any ForwardPackets
