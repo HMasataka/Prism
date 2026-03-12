@@ -43,6 +43,7 @@ type Router struct {
 	nackRateLimit   int
 	lastSSRC        uint32 // last observed SSRC from the publisher track
 	recordingSink   recording.RecordingSink
+	cascadeRelay    func(*rtp.Packet) // optional; called after local fan-out to relay to remote nodes
 }
 
 // NewRouter creates a Router with a cancellable context derived from parent.
@@ -58,6 +59,14 @@ func NewRouter(parent context.Context, publisherID string, bufferSize int, nackR
 		buffer:        buffer.NewRTPBuffer(bufferSize),
 		nackRateLimit: nackRateLimit,
 	}
+}
+
+// SetCascadeRelay sets a callback that is invoked after local fan-out for every
+// RTP packet. fn receives the original (un-rewritten) packet. Pass nil to disable.
+func (r *Router) SetCascadeRelay(fn func(*rtp.Packet)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cascadeRelay = fn
 }
 
 // SetFilter sets a packetFilter on the Router. Pass nil to remove filtering.
@@ -152,6 +161,8 @@ func (r *Router) HandleNACK(peerID string, nack *rtcp.TransportLayerNack) int {
 // writeRTPPacket fans out original to all registered senders. Each sender gets
 // its own copy of the RTP header so that per-sender rewriting is independent.
 // io.ErrClosedPipe errors are silently ignored; all other errors are logged.
+// After local fan-out, the cascadeRelay callback (if set) is invoked with the
+// original un-rewritten packet.
 func (r *Router) writeRTPPacket(original *rtp.Packet) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -164,6 +175,9 @@ func (r *Router) writeRTPPacket(original *rtp.Packet) {
 		if err := entry.track.WriteRTP(&clone); err != nil && !errors.Is(err, io.ErrClosedPipe) {
 			slog.Warn("failed to write RTP", "peerID", peerID, "error", err)
 		}
+	}
+	if r.cascadeRelay != nil {
+		r.cascadeRelay(original)
 	}
 }
 

@@ -16,9 +16,10 @@ type RoomInfo struct {
 
 // RoomManager manages the lifecycle of Rooms.
 type RoomManager struct {
-	mu    sync.RWMutex
-	rooms map[string]*Room
-	cfg   *config.ServerConfig
+	mu               sync.RWMutex
+	rooms            map[string]*Room
+	cfg              *config.ServerConfig
+	cascadeNotifier  CascadeNotifier
 }
 
 // NewRoomManager creates a RoomManager with the given configuration.
@@ -27,6 +28,14 @@ func NewRoomManager(cfg *config.ServerConfig) *RoomManager {
 		rooms: make(map[string]*Room),
 		cfg:   cfg,
 	}
+}
+
+// SetCascadeNotifier sets the CascadeNotifier that is propagated to every newly
+// created Room. Rooms that already exist are not affected.
+func (rm *RoomManager) SetCascadeNotifier(n CascadeNotifier) {
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	rm.cascadeNotifier = n
 }
 
 // GetOrCreate returns an existing Room or creates a new one for the given roomID.
@@ -49,6 +58,9 @@ func (rm *RoomManager) GetOrCreate(roomID string) (*Room, error) {
 	r, err := NewRoom(roomID, rm.cfg, context.Background())
 	if err != nil {
 		return nil, err
+	}
+	if rm.cascadeNotifier != nil {
+		r.SetCascadeNotifier(rm.cascadeNotifier)
 	}
 	rm.rooms[roomID] = r
 	slog.Info("room created", "roomID", roomID)

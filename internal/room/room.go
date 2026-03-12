@@ -21,12 +21,39 @@ import (
 	"github.com/pion/interceptor/pkg/cc"
 	"github.com/pion/interceptor/pkg/gcc"
 	"github.com/pion/rtcp"
+	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 )
 
 // nackRouter is the common interface for Router and SimulcastRouter NACK handling.
 type nackRouter interface {
 	HandleNACK(peerID string, nack *rtcp.TransportLayerNack) int
+}
+
+// RemoteRouter is the interface satisfied by cascade.RelayRouter.
+// Defined here to avoid circular imports between internal/room and internal/cascade.
+type RemoteRouter interface {
+	InjectRTP(pkt *rtp.Packet)
+	AddSender(peerID string, track *webrtc.TrackLocalStaticRTP)
+	RemoveSender(peerID string)
+	TrackLocal() *webrtc.TrackLocalStaticRTP
+	Close()
+}
+
+// TrackMeta holds metadata about a track for cascade synchronization.
+type TrackMeta struct {
+	TrackID  string
+	StreamID string
+	Codec    string
+	PeerID   string
+}
+
+// CascadeNotifier is implemented by cascade.CascadeManager and allows Room to
+// notify remote nodes of track lifecycle events without importing internal/cascade.
+type CascadeNotifier interface {
+	BroadcastTrackAdded(roomID string, trackInfo TrackMeta)
+	BroadcastTrackRemoved(roomID, trackID string)
+	RelayRTP(roomID, trackID, codec string, pkt *rtp.Packet)
 }
 
 // audioMixerIntf is the interface satisfied by audio.Mixer (audiomix build tag).
@@ -53,6 +80,8 @@ type Room struct {
 	routers          map[string]*Router          // trackID -> Router
 	simulcastRouters map[string]*SimulcastRouter // streamID -> SimulcastRouter
 	rtcpHandlers     map[string]*rtcphandler.Handler // publisherPeerID -> Handler
+	remoteRouters    map[string]RemoteRouter     // "nodeID:trackID" -> RemoteRouter
+	cascadeNotifier  CascadeNotifier
 	ctx              context.Context
 	cancel           context.CancelFunc
 	api              *webrtc.API
@@ -203,6 +232,7 @@ func NewRoom(id string, cfg *config.ServerConfig, parentCtx context.Context) (*R
 		routers:          make(map[string]*Router),
 		simulcastRouters: make(map[string]*SimulcastRouter),
 		rtcpHandlers:     make(map[string]*rtcphandler.Handler),
+		remoteRouters:    make(map[string]RemoteRouter),
 		ctx:              ctx,
 		cancel:           cancel,
 		api:              api,
@@ -460,6 +490,12 @@ func (r *Room) RemovePeer(peerID string) {
 		}
 	}
 
+	// Remove this peer's sender from all remote (cascade) relay routers.
+	for key, rr := range r.remoteRouters {
+		rr.RemoveSender(peerID)
+		slog.Debug("sender removed from remote router", "key", key, "peerID", peerID)
+	}
+
 	isLastPeer := len(r.peers) == 0
 	if isLastPeer {
 		slog.Info("last peer left, cancelling room context", "roomID", r.ID)
@@ -481,6 +517,105 @@ func (r *Room) RemovePeer(peerID string) {
 	if r.audioMixer != nil {
 		r.audioMixer.RemoveSource(peerID)
 		r.audioMixer.RemoveSubscriber(peerID)
+	}
+}
+
+// SetCascadeNotifier sets the CascadeNotifier on this room. It should be called
+// before any peers join. Safe to call with nil to disable cascade notification.
+func (r *Room) SetCascadeNotifier(n CascadeNotifier) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cascadeNotifier = n
+}
+
+// AddRemoteRouter registers a RemoteRouter under the given key ("nodeID:trackID").
+// It is called by the CascadeManager when a remote track is announced.
+// The method also adds the remote track to all current subscribers and sends
+// an SDP renegotiation offer to each of them.
+func (r *Room) AddRemoteRouter(key string, rr RemoteRouter) {
+	r.mu.Lock()
+	r.remoteRouters[key] = rr
+	tl := rr.TrackLocal()
+	// Collect current peers under the write lock.
+	currentPeers := make([]*Peer, 0, len(r.peers))
+	for _, p := range r.peers {
+		currentPeers = append(currentPeers, p)
+	}
+	r.mu.Unlock()
+
+	if tl == nil {
+		return
+	}
+
+	for _, p := range currentPeers {
+		if p.SubscriberPC == nil {
+			continue
+		}
+		if _, err := p.SubscriberPC.AddTrack(tl); err != nil {
+			slog.Error("AddRemoteRouter: failed to add track to subscriber PC",
+				"peerID", p.ID, "key", key, "error", err)
+			continue
+		}
+		rr.AddSender(p.ID, tl)
+
+		offer, err := p.SubscriberPC.CreateOffer(nil)
+		if err != nil {
+			slog.Error("AddRemoteRouter: failed to create offer", "peerID", p.ID, "error", err)
+			continue
+		}
+		if err := p.SubscriberPC.SetLocalDescription(offer); err != nil {
+			slog.Error("AddRemoteRouter: failed to set local description", "peerID", p.ID, "error", err)
+			continue
+		}
+		if p.SendMessage != nil {
+			payload, _ := json.Marshal(signaling.SDPPayload{
+				SDP:    offer.SDP,
+				Type:   "offer",
+				Target: "subscriber",
+			})
+			msg := signaling.SignalingMessage{
+				Type:    signaling.TypeOffer,
+				Payload: payload,
+			}
+			if err := p.SendMessage(msg); err != nil {
+				slog.Error("AddRemoteRouter: failed to send subscriber offer", "peerID", p.ID, "error", err)
+			}
+		}
+	}
+	slog.Info("remote router added", "roomID", r.ID, "key", key)
+}
+
+// GetRemoteRouter calls fn with the RemoteRouter registered under key, or nil if
+// no such router exists. fn is called without holding the room lock.
+func (r *Room) GetRemoteRouter(key string, fn func(RemoteRouter)) {
+	r.mu.RLock()
+	rr := r.remoteRouters[key]
+	r.mu.RUnlock()
+	fn(rr)
+}
+
+// RemoteRouterKeys returns a snapshot of the current remote router keys.
+func (r *Room) RemoteRouterKeys() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	keys := make([]string, 0, len(r.remoteRouters))
+	for k := range r.remoteRouters {
+		keys = append(keys, k)
+	}
+	return keys
+}
+
+// RemoveRemoteRouter removes the RemoteRouter registered under key and closes it.
+func (r *Room) RemoveRemoteRouter(key string) {
+	r.mu.Lock()
+	rr, ok := r.remoteRouters[key]
+	if ok {
+		delete(r.remoteRouters, key)
+	}
+	r.mu.Unlock()
+	if ok {
+		rr.Close()
+		slog.Info("remote router removed", "roomID", r.ID, "key", key)
 	}
 }
 
@@ -792,6 +927,22 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 						slog.Error("failed to send subscriber offer", "peerID", other.ID, "error", err)
 					}
 				}
+			}
+
+			// Notify cascade peers about the new local track.
+			r.mu.RLock()
+			cn := r.cascadeNotifier
+			r.mu.RUnlock()
+			if cn != nil {
+				cn.BroadcastTrackAdded(r.ID, TrackMeta{
+					TrackID:  trackID,
+					StreamID: streamID,
+					Codec:    remote.Codec().RTPCodecCapability.MimeType,
+					PeerID:   peer.ID,
+				})
+				router.SetCascadeRelay(func(pkt *rtp.Packet) {
+					cn.RelayRTP(r.ID, trackID, remote.Codec().RTPCodecCapability.MimeType, pkt)
+				})
 			}
 
 			go router.ForwardPackets(remote)
