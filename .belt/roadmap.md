@@ -127,8 +127,8 @@ prism/
 **ゴール**: AV1 の OBU パーサーを実装し、SVC レイヤーフィルタリングを AV1 でも利用可能にする
 **完動品としての価値**: 全コーデック（H.264, VP9, AV1）で SVC レイヤー制御が可能な SFU
 
-- [ ] AV1 OBU パーサー: `internal/codec/av1/obu.go`（OBU ヘッダ解析、leb128 デコード、FrameHeader 解析: spatial_id/temporal_id 抽出、ScalabilityMetadata 解析）。各 OBU タイプのゴールデンファイルによるユニットテスト
-- [ ] AV1 SVC フィルタ: `internal/codec/av1/svc.go`（AV1SVCFilter）、Receiver/Sender の AV1 SVC モード対応、`e2e/svc_test.go` 拡張。テストマトリクス #13 が通過すること
+- [x] AV1 OBU パーサー: `internal/codec/av1/obu.go`（OBU ヘッダ解析、leb128 デコード、FrameHeader 解析: spatial_id/temporal_id 抽出、ScalabilityMetadata 解析）。各 OBU タイプのゴールデンファイルによるユニットテスト
+- [x] AV1 SVC フィルタ: `internal/codec/av1/svc.go`（AV1SVCFilter）、Receiver/Sender の AV1 SVC モード対応、`e2e/svc_test.go` 拡張。テストマトリクス #13 が通過すること
 
 ## v0.11 — BWE（帯域推定 + 自動レイヤー選択）
 
