@@ -83,6 +83,47 @@ func newOpusAPI() (*webrtc.API, error) {
 	), nil
 }
 
+// newMultiCodecAPI creates a webrtc.API with Opus (audio) and H.264 (video) registered.
+// newOpusAPI is preserved for backward compatibility with audio-only tests.
+func newMultiCodecAPI() (*webrtc.API, error) {
+	m := &webrtc.MediaEngine{}
+	if err := m.RegisterCodec(webrtc.RTPCodecParameters{
+		RTPCodecCapability: webrtc.RTPCodecCapability{
+			MimeType:    webrtc.MimeTypeOpus,
+			ClockRate:   48000,
+			Channels:    2,
+			SDPFmtpLine: "minptime=10;useinbandfec=1",
+		},
+		PayloadType: 111,
+	}, webrtc.RTPCodecTypeAudio); err != nil {
+		return nil, err
+	}
+	if err := m.RegisterCodec(webrtc.RTPCodecParameters{
+		RTPCodecCapability: webrtc.RTPCodecCapability{
+			MimeType:    webrtc.MimeTypeH264,
+			ClockRate:   90000,
+			SDPFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+			RTCPFeedback: []webrtc.RTCPFeedback{
+				{Type: "goog-remb"},
+				{Type: "ccm", Parameter: "fir"},
+				{Type: "nack"},
+				{Type: "nack", Parameter: "pli"},
+			},
+		},
+		PayloadType: 106,
+	}, webrtc.RTPCodecTypeVideo); err != nil {
+		return nil, err
+	}
+	i := &interceptor.Registry{}
+	if err := webrtc.RegisterDefaultInterceptors(m, i); err != nil {
+		return nil, err
+	}
+	return webrtc.NewAPI(
+		webrtc.WithMediaEngine(m),
+		webrtc.WithInterceptorRegistry(i),
+	), nil
+}
+
 // wsSession manages the WS connection for a single peer, dispatching incoming
 // messages to registered handlers.
 type wsSession struct {
@@ -235,15 +276,91 @@ func createPublisherPC(t *testing.T, ws *websocket.Conn) (*webrtc.PeerConnection
 	return pc, track, connectedCh(pc)
 }
 
+// createVideoPublisherPC creates a publisher PeerConnection with an Opus audio track
+// and an H.264 video track, performs the SDP offer/answer exchange with the SFU,
+// and returns the PC, audio track, video track, and a channel that closes when
+// ICE reaches Connected.
+func createVideoPublisherPC(t *testing.T, ws *websocket.Conn) (*webrtc.PeerConnection, *webrtc.TrackLocalStaticRTP, *webrtc.TrackLocalStaticRTP, <-chan struct{}) {
+	t.Helper()
+
+	api, err := newMultiCodecAPI()
+	if err != nil {
+		t.Fatalf("createVideoPublisherPC: newMultiCodecAPI: %v", err)
+	}
+
+	pc, err := api.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatalf("createVideoPublisherPC: NewPeerConnection: %v", err)
+	}
+	t.Cleanup(func() { pc.Close() })
+
+	audioTrack, err := webrtc.NewTrackLocalStaticRTP(
+		webrtc.RTPCodecCapability{
+			MimeType:    webrtc.MimeTypeOpus,
+			ClockRate:   48000,
+			Channels:    2,
+			SDPFmtpLine: "minptime=10;useinbandfec=1",
+		},
+		"audio",
+		"test-audio",
+	)
+	if err != nil {
+		t.Fatalf("createVideoPublisherPC: NewTrackLocalStaticRTP (audio): %v", err)
+	}
+	if _, err := pc.AddTrack(audioTrack); err != nil {
+		t.Fatalf("createVideoPublisherPC: AddTrack (audio): %v", err)
+	}
+
+	videoTrack, err := webrtc.NewTrackLocalStaticRTP(
+		webrtc.RTPCodecCapability{
+			MimeType:    webrtc.MimeTypeH264,
+			ClockRate:   90000,
+			SDPFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+		},
+		"video",
+		"test-video",
+	)
+	if err != nil {
+		t.Fatalf("createVideoPublisherPC: NewTrackLocalStaticRTP (video): %v", err)
+	}
+	if _, err := pc.AddTrack(videoTrack); err != nil {
+		t.Fatalf("createVideoPublisherPC: AddTrack (video): %v", err)
+	}
+
+	// Start dispatch loop before offer so ICE candidates are handled immediately.
+	newWSSession(t, ws, pc, "publisher")
+	setupLocalICE(pc, ws, "publisher")
+
+	offer, err := pc.CreateOffer(nil)
+	if err != nil {
+		t.Fatalf("createVideoPublisherPC: CreateOffer: %v", err)
+	}
+	if err := pc.SetLocalDescription(offer); err != nil {
+		t.Fatalf("createVideoPublisherPC: SetLocalDescription: %v", err)
+	}
+
+	offerPayload, _ := json.Marshal(signaling.SDPPayload{
+		SDP:    offer.SDP,
+		Type:   "offer",
+		Target: "publisher",
+	})
+	offerMsg := signaling.SignalingMessage{Type: signaling.TypeOffer, Payload: offerPayload}
+	if err := sendSignaling(ws, offerMsg); err != nil {
+		t.Fatalf("createVideoPublisherPC: send offer: %v", err)
+	}
+
+	return pc, audioTrack, videoTrack, connectedCh(pc)
+}
+
 // createSubscriberPC waits for the SFU to send a subscriber offer, performs
 // the answer exchange, and returns the PC and a channel that closes when ICE
 // reaches Connected.
 func createSubscriberPC(t *testing.T, ws *websocket.Conn) (*webrtc.PeerConnection, <-chan struct{}) {
 	t.Helper()
 
-	api, err := newOpusAPI()
+	api, err := newMultiCodecAPI()
 	if err != nil {
-		t.Fatalf("createSubscriberPC: newOpusAPI: %v", err)
+		t.Fatalf("createSubscriberPC: newMultiCodecAPI: %v", err)
 	}
 
 	pc, err := api.NewPeerConnection(webrtc.Configuration{})
