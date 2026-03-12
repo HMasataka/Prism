@@ -100,7 +100,7 @@ func sendError(ctx context.Context, conn *websocket.Conn, code, message string) 
 // handleWebSocket handles a single WebSocket connection lifecycle.
 func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	wsConn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		OriginPatterns: []string{"localhost:*", "127.0.0.1:*"},
+		OriginPatterns: s.cfg.AllowedOrigins,
 	})
 	if err != nil {
 		slog.Error("websocket accept failed", "error", err)

@@ -116,6 +116,10 @@ func (rm *RoomManager) DeleteRoom(roomID string) bool {
 		r.RemovePeer(peerID)
 	}
 
+	// Cancel the room context to unblock the monitor goroutine in GetOrCreate,
+	// in case there were no peers (room created but never joined).
+	r.cancel()
+
 	rm.mu.Lock()
 	delete(rm.rooms, roomID)
 	rm.mu.Unlock()

@@ -51,13 +51,14 @@ type AuthConfig struct {
 
 // ServerConfig holds configuration for the server.
 type ServerConfig struct {
-	Addr       string
-	ICEServers []ICEServer
-	Codecs     CodecConfig
-	Room       RoomConfig
-	Buffer     BufferConfig
-	RTCP       RTCPConfig
-	Auth       AuthConfig
+	Addr           string
+	ICEServers     []ICEServer
+	Codecs         CodecConfig
+	Room           RoomConfig
+	Buffer         BufferConfig
+	RTCP           RTCPConfig
+	Auth           AuthConfig
+	AllowedOrigins []string
 }
 
 // DefaultConfig returns a ServerConfig with default values.
@@ -82,6 +83,7 @@ func DefaultConfig() ServerConfig {
 			PLIThrottleInterval: time.Second,
 			NACKRateLimit:       100,
 		},
-		Auth: AuthConfig{Enabled: false},
+		Auth:           AuthConfig{Enabled: false},
+		AllowedOrigins: []string{"localhost:*", "127.0.0.1:*"},
 	}
 }
