@@ -60,7 +60,7 @@ type LayerPayload struct {
 	Layer   string `json:"layer"` // "low", "mid", "high"
 }
 
-// SVCLayerPayload is sent by a client to set the SVC layer target for a VP9 track.
+// SVCLayerPayload is sent by a client to set the SVC layer target for a SVC-capable track (VP9 or AV1).
 type SVCLayerPayload struct {
 	TrackID          string `json:"track_id"`
 	MaxSpatialLayer  int    `json:"max_spatial_layer"`
