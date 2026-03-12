@@ -25,34 +25,37 @@ type layerReceiver struct {
 // subscriber tracks. Only packets whose layer matches targetLayer are
 // forwarded; all others are discarded.
 type SimulcastRouter struct {
-	mu          sync.RWMutex
-	layerTable  *track.LayerTable
-	receivers   map[track.Layer]*layerReceiver
-	senders     map[string]*senderEntry
-	trackLocal  *webrtc.TrackLocalStaticRTP
-	targetLayer track.Layer
-	pubPC       *webrtc.PeerConnection // reserved for PLI sending (future use)
-	ctx         context.Context
-	cancel      context.CancelFunc
-	PublisherID string
-	buffer      *buffer.RTPBuffer
+	mu            sync.RWMutex
+	layerTable    *track.LayerTable
+	receivers     map[track.Layer]*layerReceiver
+	senders       map[string]*senderEntry
+	trackLocal    *webrtc.TrackLocalStaticRTP
+	targetLayer   track.Layer
+	pubPC         *webrtc.PeerConnection // reserved for PLI sending (future use)
+	ctx           context.Context
+	cancel        context.CancelFunc
+	PublisherID   string
+	buffer        *buffer.RTPBuffer
+	nackRateLimit int
 }
 
 // NewSimulcastRouter creates a SimulcastRouter with a cancellable context
 // derived from parent. pubPC is stored for future PLI forwarding.
 // bufferSize is the number of slots in the RTP ring buffer.
-func NewSimulcastRouter(parent context.Context, publisherID string, pubPC *webrtc.PeerConnection, bufferSize int) *SimulcastRouter {
+// nackRateLimit is the maximum number of NACK retransmissions per second.
+func NewSimulcastRouter(parent context.Context, publisherID string, pubPC *webrtc.PeerConnection, bufferSize int, nackRateLimit int) *SimulcastRouter {
 	ctx, cancel := context.WithCancel(parent)
 	return &SimulcastRouter{
-		layerTable:  track.NewLayerTable(),
-		receivers:   make(map[track.Layer]*layerReceiver),
-		senders:     make(map[string]*senderEntry),
-		targetLayer: track.LayerHigh,
-		pubPC:       pubPC,
-		ctx:         ctx,
-		cancel:      cancel,
-		PublisherID: publisherID,
-		buffer:      buffer.NewRTPBuffer(bufferSize),
+		layerTable:    track.NewLayerTable(),
+		receivers:     make(map[track.Layer]*layerReceiver),
+		senders:       make(map[string]*senderEntry),
+		targetLayer:   track.LayerHigh,
+		pubPC:         pubPC,
+		ctx:           ctx,
+		cancel:        cancel,
+		PublisherID:   publisherID,
+		buffer:        buffer.NewRTPBuffer(bufferSize),
+		nackRateLimit: nackRateLimit,
 	}
 }
 
@@ -127,7 +130,7 @@ func (sr *SimulcastRouter) HandleNACK(peerID string, nack *rtcp.TransportLayerNa
 	if !ok {
 		return 0
 	}
-	handler := buffer.NewNACKHandler(sr.buffer, entry.seqMap, 1000)
+	handler := buffer.NewNACKHandler(sr.buffer, entry.seqMap, sr.nackRateLimit)
 	return handler.HandleNACK(nack, func(pkt *rtp.Packet) error {
 		return entry.track.WriteRTP(pkt)
 	})

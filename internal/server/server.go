@@ -40,6 +40,10 @@ func NewServer(cfg *config.ServerConfig, rm *room.RoomManager) *Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", s.handleWebSocket)
 	mux.Handle("/web/", http.StripPrefix("/web/", http.FileServer(http.FS(os.DirFS("web")))))
+	mux.HandleFunc("POST /api/rooms", s.handleCreateRoom)
+	mux.HandleFunc("GET /api/rooms", s.handleListRooms)
+	mux.HandleFunc("GET /api/rooms/{id}", s.handleGetRoom)
+	mux.HandleFunc("DELETE /api/rooms/{id}", s.handleDeleteRoom)
 	s.httpServer = &http.Server{
 		Addr:    cfg.Addr,
 		Handler: mux,
@@ -263,7 +267,15 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			// Set OnConnectionStateChange for Publisher PC.
 			peer.PublisherPC.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 				slog.Info("publisher PC connection state changed", "peerID", peerID, "state", state)
-				if state == webrtc.PeerConnectionStateFailed || state == webrtc.PeerConnectionStateClosed {
+				switch state {
+				case webrtc.PeerConnectionStateDisconnected:
+					slog.Info("publisher PC disconnected, starting timeout", "peerID", peerID)
+					timeout := s.cfg.Room.DisconnectTimeout
+					time.AfterFunc(timeout, func() {
+						slog.Info("publisher PC disconnect timeout, cleaning up", "peerID", peerID)
+						currentRoom.RemovePeer(peerID)
+					})
+				case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
 					slog.Info("publisher PC failed/closed, cleaning up", "peerID", peerID)
 					currentRoom.RemovePeer(peerID)
 				}
@@ -272,7 +284,15 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			// Set OnConnectionStateChange for Subscriber PC.
 			peer.SubscriberPC.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 				slog.Info("subscriber PC connection state changed", "peerID", peerID, "state", state)
-				if state == webrtc.PeerConnectionStateFailed || state == webrtc.PeerConnectionStateClosed {
+				switch state {
+				case webrtc.PeerConnectionStateDisconnected:
+					slog.Info("subscriber PC disconnected, starting timeout", "peerID", peerID)
+					timeout := s.cfg.Room.DisconnectTimeout
+					time.AfterFunc(timeout, func() {
+						slog.Info("subscriber PC disconnect timeout, cleaning up", "peerID", peerID)
+						currentRoom.RemovePeer(peerID)
+					})
+				case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
 					slog.Info("subscriber PC failed/closed, cleaning up", "peerID", peerID)
 					currentRoom.RemovePeer(peerID)
 				}

@@ -8,6 +8,12 @@ import (
 	"github.com/HMasataka/Prism/pkg/config"
 )
 
+// RoomInfo holds summary information about a Room.
+type RoomInfo struct {
+	ID        string `json:"id"`
+	PeerCount int    `json:"peer_count"`
+}
+
 // RoomManager manages the lifecycle of Rooms.
 type RoomManager struct {
 	mu    sync.RWMutex
@@ -62,4 +68,57 @@ func (rm *RoomManager) removeRoom(roomID string) {
 	defer rm.mu.Unlock()
 	delete(rm.rooms, roomID)
 	slog.Info("room removed", "roomID", roomID)
+}
+
+// ListRooms returns summary information for all active rooms.
+func (rm *RoomManager) ListRooms() []RoomInfo {
+	rm.mu.RLock()
+	defer rm.mu.RUnlock()
+	infos := make([]RoomInfo, 0, len(rm.rooms))
+	for id, r := range rm.rooms {
+		infos = append(infos, RoomInfo{ID: id, PeerCount: r.PeerCount()})
+	}
+	return infos
+}
+
+// GetRoom returns summary information for a single room by ID.
+// Returns false if the room does not exist.
+func (rm *RoomManager) GetRoom(roomID string) (*RoomInfo, bool) {
+	rm.mu.RLock()
+	r, ok := rm.rooms[roomID]
+	rm.mu.RUnlock()
+	if !ok {
+		return nil, false
+	}
+	info := &RoomInfo{ID: roomID, PeerCount: r.PeerCount()}
+	return info, true
+}
+
+// DeleteRoom removes all peers from the room and deletes it from the manager.
+// Returns false if the room does not exist.
+func (rm *RoomManager) DeleteRoom(roomID string) bool {
+	rm.mu.RLock()
+	r, ok := rm.rooms[roomID]
+	rm.mu.RUnlock()
+	if !ok {
+		return false
+	}
+
+	// Collect peer IDs before removing to avoid holding locks during RemovePeer.
+	r.mu.RLock()
+	peerIDs := make([]string, 0, len(r.peers))
+	for id := range r.peers {
+		peerIDs = append(peerIDs, id)
+	}
+	r.mu.RUnlock()
+
+	for _, peerID := range peerIDs {
+		r.RemovePeer(peerID)
+	}
+
+	rm.mu.Lock()
+	delete(rm.rooms, roomID)
+	rm.mu.Unlock()
+	slog.Info("room deleted via API", "roomID", roomID)
+	return true
 }

@@ -47,7 +47,7 @@ func newTestRTPPacket() *rtp.Packet {
 // writeRTPPacket does not panic and the sender map contains the expected entry.
 func TestRouter_AddSender_writeRTPPacket_WritesToSender(t *testing.T) {
 	// Given: a Router with one sender registered.
-	router := NewRouter(context.Background(), "test-publisher", 512)
+	router := NewRouter(context.Background(), "test-publisher", 512, 1000)
 	track := newTestTrack(t)
 	router.AddSender("peer-1", track)
 
@@ -68,7 +68,7 @@ func TestRouter_AddSender_writeRTPPacket_WritesToSender(t *testing.T) {
 // fans out to all registered senders.
 func TestRouter_writeRTPPacket_FanOutToMultipleSenders(t *testing.T) {
 	// Given: a Router with two senders registered.
-	router := NewRouter(context.Background(), "test-publisher", 512)
+	router := NewRouter(context.Background(), "test-publisher", 512, 1000)
 	track1 := newTestTrack(t)
 	track2 := newTestTrack(t)
 	router.AddSender("peer-1", track1)
@@ -96,7 +96,7 @@ func TestRouter_writeRTPPacket_FanOutToMultipleSenders(t *testing.T) {
 // peer is no longer in the senders map.
 func TestRouter_RemoveSender_StopsDelivery(t *testing.T) {
 	// Given: a Router with two senders registered.
-	router := NewRouter(context.Background(), "test-publisher", 512)
+	router := NewRouter(context.Background(), "test-publisher", 512, 1000)
 	track1 := newTestTrack(t)
 	track2 := newTestTrack(t)
 	router.AddSender("peer-1", track1)
@@ -119,7 +119,7 @@ func TestRouter_RemoveSender_StopsDelivery(t *testing.T) {
 // TestRouter_Close_CancelsContext verifies that Close cancels the router context.
 func TestRouter_Close_CancelsContext(t *testing.T) {
 	// Given: a Router.
-	router := NewRouter(context.Background(), "test-publisher", 512)
+	router := NewRouter(context.Background(), "test-publisher", 512, 1000)
 
 	// When: Close is called.
 	router.Close()

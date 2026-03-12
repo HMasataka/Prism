@@ -30,27 +30,30 @@ type packetFilter interface {
 // Router performs fan-out RTP forwarding from a single publisher track to
 // N subscriber tracks. The interface is N:N-ready; v0.1 validates with 1:1.
 type Router struct {
-	mu          sync.RWMutex
-	senders     map[string]*senderEntry
-	trackLocal  *webrtc.TrackLocalStaticRTP
-	ctx         context.Context
-	cancel      context.CancelFunc
-	PublisherID string // peerID of the publisher that owns this Router
-	buffer      *buffer.RTPBuffer
-	filter      packetFilter
-	pliCallback func(uint32)
+	mu            sync.RWMutex
+	senders       map[string]*senderEntry
+	trackLocal    *webrtc.TrackLocalStaticRTP
+	ctx           context.Context
+	cancel        context.CancelFunc
+	PublisherID   string // peerID of the publisher that owns this Router
+	buffer        *buffer.RTPBuffer
+	filter        packetFilter
+	pliCallback   func(uint32)
+	nackRateLimit int
 }
 
 // NewRouter creates a Router with a cancellable context derived from parent.
 // bufferSize is the number of slots in the RTP ring buffer.
-func NewRouter(parent context.Context, publisherID string, bufferSize int) *Router {
+// nackRateLimit is the maximum number of NACK retransmissions per second.
+func NewRouter(parent context.Context, publisherID string, bufferSize int, nackRateLimit int) *Router {
 	ctx, cancel := context.WithCancel(parent)
 	return &Router{
-		senders:     make(map[string]*senderEntry),
-		ctx:         ctx,
-		cancel:      cancel,
-		PublisherID: publisherID,
-		buffer:      buffer.NewRTPBuffer(bufferSize),
+		senders:       make(map[string]*senderEntry),
+		ctx:           ctx,
+		cancel:        cancel,
+		PublisherID:   publisherID,
+		buffer:        buffer.NewRTPBuffer(bufferSize),
+		nackRateLimit: nackRateLimit,
 	}
 }
 
@@ -110,7 +113,7 @@ func (r *Router) HandleNACK(peerID string, nack *rtcp.TransportLayerNack) int {
 	if !ok {
 		return 0
 	}
-	handler := buffer.NewNACKHandler(r.buffer, entry.seqMap, 1000)
+	handler := buffer.NewNACKHandler(r.buffer, entry.seqMap, r.nackRateLimit)
 	return handler.HandleNACK(nack, func(pkt *rtp.Packet) error {
 		return entry.track.WriteRTP(pkt)
 	})

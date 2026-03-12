@@ -148,6 +148,13 @@ func NewRoom(id string, cfg *config.ServerConfig, parentCtx context.Context) (*R
 	}, nil
 }
 
+// PeerCount returns the current number of peers in the room.
+func (r *Room) PeerCount() int {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return len(r.peers)
+}
+
 // iceServers converts the config ICEServers to webrtc.ICEServer slice.
 func (r *Room) iceServers() []webrtc.ICEServer {
 	servers := make([]webrtc.ICEServer, 0, len(r.cfg.ICEServers))
@@ -480,7 +487,7 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 				return
 			}
 
-			router := NewRouter(r.ctx, peer.ID, r.cfg.Buffer.Size)
+			router := NewRouter(r.ctx, peer.ID, r.cfg.Buffer.Size, r.cfg.RTCP.NACKRateLimit)
 			router.SetTrackLocal(trackLocal)
 			r.mu.Lock()
 			r.routers[trackID] = router
@@ -555,7 +562,7 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 		sr, exists := r.simulcastRouters[streamID]
 		if !exists {
 			// First RID for this stream: create SimulcastRouter and distribute to subscribers.
-			sr = NewSimulcastRouter(r.ctx, peer.ID, peer.PublisherPC, r.cfg.Buffer.Size)
+			sr = NewSimulcastRouter(r.ctx, peer.ID, peer.PublisherPC, r.cfg.Buffer.Size, r.cfg.RTCP.NACKRateLimit)
 			trackLocal, err := webrtc.NewTrackLocalStaticRTP(
 				remote.Codec().RTPCodecCapability,
 				remote.ID(),
