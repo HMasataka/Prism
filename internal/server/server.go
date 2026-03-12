@@ -32,6 +32,7 @@ func NewServer(cfg *config.ServerConfig, rm *room.RoomManager) *Server {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", s.handleWebSocket)
+	mux.Handle("/web/", http.StripPrefix("/web/", http.FileServer(http.Dir("web"))))
 	s.httpServer = &http.Server{
 		Addr:    cfg.Addr,
 		Handler: mux,

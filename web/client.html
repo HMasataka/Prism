@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Prism SFU Client</title>
+  <style>
+    body { font-family: sans-serif; margin: 20px; background: #1a1a2e; color: #eee; }
+    h1 { color: #e94560; }
+    .controls { margin-bottom: 16px; display: flex; gap: 8px; align-items: center; }
+    input[type=text] { padding: 6px 10px; border-radius: 4px; border: 1px solid #444; background: #16213e; color: #eee; font-size: 14px; }
+    button { padding: 6px 14px; border-radius: 4px; border: none; background: #e94560; color: #fff; cursor: pointer; font-size: 14px; }
+    button:disabled { background: #555; cursor: default; }
+    .videos { display: flex; gap: 16px; flex-wrap: wrap; }
+    .video-box { display: flex; flex-direction: column; align-items: center; }
+    video { width: 480px; height: 270px; background: #000; border-radius: 4px; border: 1px solid #333; }
+    label { margin-top: 6px; font-size: 13px; color: #aaa; }
+    #log { margin-top: 20px; background: #0f3460; padding: 10px; border-radius: 4px; font-size: 12px; font-family: monospace; height: 160px; overflow-y: auto; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>Prism SFU Client</h1>
+  <div class="controls">
+    <input type="text" id="roomId" placeholder="Room ID" value="room1" />
+    <button id="joinBtn" onclick="joinRoom()">Join</button>
+    <button id="leaveBtn" onclick="leaveRoom()" disabled>Leave</button>
+  </div>
+  <div class="videos">
+    <div class="video-box">
+      <video id="localVideo" autoplay muted playsinline></video>
+      <label>Local (You)</label>
+    </div>
+    <div class="video-box">
+      <video id="remoteVideo" autoplay playsinline></video>
+      <label>Remote</label>
+    </div>
+  </div>
+  <div id="log"></div>
+
+  <script>
+    // --- Utilities ---
+    function log(msg) {
+      const el = document.getElementById('log');
+      el.textContent += new Date().toISOString().slice(11, 23) + ' ' + msg + '\n';
+      el.scrollTop = el.scrollHeight;
+    }
+
+    // Read room ID from URL param ?room=xxx, fallback to input field default.
+    (function initRoomId() {
+      const params = new URLSearchParams(location.search);
+      const r = params.get('room');
+      if (r) document.getElementById('roomId').value = r;
+    })();
+
+    // --- State ---
+    let ws = null;
+    let publisherPC = null;
+    let subscriberPC = null;
+    let localStream = null;
+
+    const ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
+
+    // --- WebSocket helpers ---
+    function sendMsg(type, payload) {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        log('ERROR: WebSocket not open');
+        return;
+      }
+      ws.send(JSON.stringify({ type, payload }));
+      log('SEND ' + type + ' ' + JSON.stringify(payload).slice(0, 120));
+    }
+
+    // --- Join ---
+    async function joinRoom() {
+      const roomId = document.getElementById('roomId').value.trim();
+      if (!roomId) { alert('Enter a Room ID'); return; }
+
+      log('Joining room: ' + roomId);
+
+      // 1. Get local media
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        document.getElementById('localVideo').srcObject = localStream;
+        log('Got local media');
+      } catch (e) {
+        log('ERROR getting media: ' + e);
+        return;
+      }
+
+      // 2. Open WebSocket
+      const wsUrl = (location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/ws';
+      ws = new WebSocket(wsUrl);
+
+      ws.onopen = () => {
+        log('WebSocket connected');
+        // Send join
+        sendMsg('join', { room_id: roomId });
+        // Create publisher PC and start negotiation
+        setupPublisherPC();
+      };
+
+      ws.onmessage = (evt) => {
+        let msg;
+        try { msg = JSON.parse(evt.data); } catch (e) { log('PARSE ERROR: ' + e); return; }
+        log('RECV ' + msg.type + ' ' + JSON.stringify(msg.payload).slice(0, 120));
+        handleMessage(msg);
+      };
+
+      ws.onerror = (e) => log('WebSocket error: ' + e);
+      ws.onclose = () => { log('WebSocket closed'); cleanup(); };
+
+      document.getElementById('joinBtn').disabled = true;
+      document.getElementById('leaveBtn').disabled = false;
+    }
+
+    // --- Publisher PC (sendonly) ---
+    async function setupPublisherPC() {
+      publisherPC = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+      log('Publisher PC created');
+
+      // Add local tracks (sendonly)
+      for (const track of localStream.getTracks()) {
+        publisherPC.addTrack(track, localStream);
+        log('Added track: ' + track.kind);
+      }
+
+      publisherPC.onicecandidate = (evt) => {
+        if (evt.candidate) {
+          sendMsg('candidate', {
+            candidate: evt.candidate.candidate,
+            sdp_mid: evt.candidate.sdpMid || '',
+            sdp_mline_index: evt.candidate.sdpMLineIndex || 0,
+            target: 'publisher'
+          });
+        }
+      };
+
+      publisherPC.onconnectionstatechange = () => {
+        log('Publisher PC state: ' + publisherPC.connectionState);
+      };
+
+      // Create and send offer
+      const offer = await publisherPC.createOffer();
+      await publisherPC.setLocalDescription(offer);
+      sendMsg('offer', { sdp: offer.sdp, type: 'offer', target: 'publisher' });
+    }
+
+    // --- Subscriber PC (recvonly) ---
+    function setupSubscriberPC() {
+      if (subscriberPC) return;
+      subscriberPC = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+      log('Subscriber PC created');
+
+      subscriberPC.onicecandidate = (evt) => {
+        if (evt.candidate) {
+          sendMsg('candidate', {
+            candidate: evt.candidate.candidate,
+            sdp_mid: evt.candidate.sdpMid || '',
+            sdp_mline_index: evt.candidate.sdpMLineIndex || 0,
+            target: 'subscriber'
+          });
+        }
+      };
+
+      subscriberPC.ontrack = (evt) => {
+        log('Got remote track: ' + evt.track.kind);
+        const remoteVideo = document.getElementById('remoteVideo');
+        if (!remoteVideo.srcObject) {
+          remoteVideo.srcObject = evt.streams[0] || new MediaStream([evt.track]);
+        } else {
+          remoteVideo.srcObject.addTrack(evt.track);
+        }
+      };
+
+      subscriberPC.onconnectionstatechange = () => {
+        log('Subscriber PC state: ' + subscriberPC.connectionState);
+      };
+    }
+
+    // --- Message handler ---
+    async function handleMessage(msg) {
+      const p = msg.payload;
+      switch (msg.type) {
+        case 'answer': {
+          const pc = p.target === 'publisher' ? publisherPC : subscriberPC;
+          if (!pc) { log('WARN: no PC for answer target ' + p.target); return; }
+          await pc.setRemoteDescription({ type: 'answer', sdp: p.sdp });
+          log('Set remote answer for ' + p.target);
+          break;
+        }
+        case 'offer': {
+          // SFU sends an offer to subscriber PC
+          setupSubscriberPC();
+          await subscriberPC.setRemoteDescription({ type: 'offer', sdp: p.sdp });
+          const answer = await subscriberPC.createAnswer();
+          await subscriberPC.setLocalDescription(answer);
+          sendMsg('answer', { sdp: answer.sdp, type: 'answer', target: 'subscriber' });
+          log('Sent answer for subscriber');
+          break;
+        }
+        case 'candidate': {
+          const pc = p.target === 'publisher' ? publisherPC : subscriberPC;
+          if (!pc) {
+            // Subscriber PC may not be set up yet; buffer or ignore
+            log('WARN: candidate for ' + p.target + ' but PC not ready');
+            return;
+          }
+          try {
+            await pc.addIceCandidate({
+              candidate: p.candidate,
+              sdpMid: p.sdp_mid,
+              sdpMLineIndex: p.sdp_mline_index
+            });
+          } catch (e) {
+            log('WARN: addIceCandidate failed: ' + e);
+          }
+          break;
+        }
+        case 'error':
+          log('SERVER ERROR: ' + p.code + ' - ' + p.message);
+          break;
+        default:
+          log('UNKNOWN message type: ' + msg.type);
+      }
+    }
+
+    // --- Leave ---
+    function leaveRoom() {
+      log('Leaving room');
+      cleanup();
+      document.getElementById('joinBtn').disabled = false;
+      document.getElementById('leaveBtn').disabled = true;
+    }
+
+    function cleanup() {
+      if (publisherPC) { publisherPC.close(); publisherPC = null; }
+      if (subscriberPC) { subscriberPC.close(); subscriberPC = null; }
+      if (ws && ws.readyState === WebSocket.OPEN) ws.close();
+      ws = null;
+      if (localStream) {
+        localStream.getTracks().forEach(t => t.stop());
+        localStream = null;
+        document.getElementById('localVideo').srcObject = null;
+      }
+      document.getElementById('remoteVideo').srcObject = null;
+    }
+  </script>
+</body>
+</html>
