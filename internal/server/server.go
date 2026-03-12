@@ -20,6 +20,7 @@ import (
 	"github.com/HMasataka/Prism/pkg/config"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"github.com/pion/turn/v4"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -90,6 +91,33 @@ func generateID() string {
 	b[6] = (b[6] & 0x0f) | 0x40
 	b[8] = (b[8] & 0x3f) | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+
+// buildICEServerPayload builds the list of ICE servers to distribute to a peer.
+// It converts the static ICE servers from config and, if TURN REST credentials are
+// configured, generates a time-limited TURN credential for the given participantID.
+func (s *Server) buildICEServerPayload(participantID string) []signaling.ICEServerPayload {
+	servers := make([]signaling.ICEServerPayload, 0, len(s.cfg.ICEServers)+1)
+	for _, ice := range s.cfg.ICEServers {
+		servers = append(servers, signaling.ICEServerPayload{
+			URLs:       ice.URLs,
+			Username:   ice.Username,
+			Credential: ice.Credential,
+		})
+	}
+	if s.cfg.TURN.AuthSecret != "" && s.cfg.TURN.URL != "" {
+		username, password, err := turn.GenerateLongTermTURNRESTCredentials(s.cfg.TURN.AuthSecret, participantID, s.cfg.TURN.CredentialTTL)
+		if err != nil {
+			slog.Warn("failed to generate TURN credentials", "peerID", participantID, "error", err)
+		} else {
+			servers = append(servers, signaling.ICEServerPayload{
+				URLs:       []string{s.cfg.TURN.URL},
+				Username:   username,
+				Credential: password,
+			})
+		}
+	}
+	return servers
 }
 
 // requireAuth wraps an HTTP handler with JWT token authentication using the Bearer scheme.
@@ -325,6 +353,16 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			peer.PublisherPC.OnConnectionStateChange(disconnectTimer("publisher PC"))
 			peer.SubscriberPC.OnConnectionStateChange(disconnectTimer("subscriber PC"))
+
+			joinRespPayload, _ := json.Marshal(signaling.JoinResponsePayload{
+				PeerID:     peerID,
+				ICEServers: s.buildICEServerPayload(peerID),
+			})
+			joinRespMsg := signaling.SignalingMessage{Type: signaling.TypeJoinResponse, Payload: joinRespPayload}
+			if err := wsjson.Write(ctx, wsConn, joinRespMsg); err != nil {
+				slog.Error("failed to send join_response", "peerID", peerID, "error", err)
+				return
+			}
 
 			joined = true
 			slog.Info("peer joined", "peerID", peerID, "roomID", payload.RoomID)
