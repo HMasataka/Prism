@@ -4,7 +4,9 @@ import "time"
 
 // ICEServer represents an ICE server configuration.
 type ICEServer struct {
-	URLs []string
+	URLs       []string
+	Username   string
+	Credential string
 }
 
 // BufferConfig holds RTP ring buffer configuration.

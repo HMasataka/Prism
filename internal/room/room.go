@@ -167,7 +167,14 @@ func (r *Room) nackRateLimit() int {
 func (r *Room) iceServers() []webrtc.ICEServer {
 	servers := make([]webrtc.ICEServer, 0, len(r.cfg.ICEServers))
 	for _, s := range r.cfg.ICEServers {
-		servers = append(servers, webrtc.ICEServer{URLs: s.URLs})
+		ice := webrtc.ICEServer{URLs: s.URLs}
+		if s.Username != "" {
+			ice.Username = s.Username
+		}
+		if s.Credential != "" {
+			ice.Credential = s.Credential
+		}
+		servers = append(servers, ice)
 	}
 	return servers
 }
