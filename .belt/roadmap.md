@@ -181,7 +181,7 @@ prism/
 **ゴール**: pion/turn を使った TURN サーバーを構築し、NAT 越え接続を自前で提供する
 **完動品としての価値**: 外部 TURN サービスへの依存なしで NAT 越え接続が可能
 
-- [ ] TURN サーバー: 依存追加（`pion/turn/v4`）、`cmd/turn/main.go`、SFU と共通の JWT シークレットによる認証、TURN クレデンシャルのシグナリング配布、TURN 経由接続の E2E テスト
+- [x] TURN サーバー: 依存追加（`pion/turn/v4`）、`cmd/turn/main.go`、SFU と共通の JWT シークレットによる認証、TURN クレデンシャルのシグナリング配布、TURN 経由接続の E2E テスト
 
 ---
 
