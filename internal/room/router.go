@@ -7,14 +7,22 @@ import (
 	"log/slog"
 	"sync"
 
+	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 )
+
+// senderEntry holds a subscriber's local track together with its per-sender
+// Rewriter that keeps SequenceNumber and Timestamp continuous.
+type senderEntry struct {
+	track    *webrtc.TrackLocalStaticRTP
+	rewriter *Rewriter
+}
 
 // Router performs fan-out RTP forwarding from a single publisher track to
 // N subscriber tracks. The interface is N:N-ready; v0.1 validates with 1:1.
 type Router struct {
 	mu          sync.RWMutex
-	senders     map[string]*webrtc.TrackLocalStaticRTP
+	senders     map[string]*senderEntry
 	ctx         context.Context
 	cancel      context.CancelFunc
 	PublisherID string // peerID of the publisher that owns this Router
@@ -24,7 +32,7 @@ type Router struct {
 func NewRouter(parent context.Context, publisherID string) *Router {
 	ctx, cancel := context.WithCancel(parent)
 	return &Router{
-		senders:     make(map[string]*webrtc.TrackLocalStaticRTP),
+		senders:     make(map[string]*senderEntry),
 		ctx:         ctx,
 		cancel:      cancel,
 		PublisherID: publisherID,
@@ -32,10 +40,14 @@ func NewRouter(parent context.Context, publisherID string) *Router {
 }
 
 // AddSender registers a subscriber's TrackLocalStaticRTP under peerID.
+// A Rewriter is created automatically for each sender.
 func (r *Router) AddSender(peerID string, track *webrtc.TrackLocalStaticRTP) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.senders[peerID] = track
+	r.senders[peerID] = &senderEntry{
+		track:    track,
+		rewriter: NewRewriter(0),
+	}
 }
 
 // RemoveSender removes the sender associated with peerID.
@@ -45,22 +57,26 @@ func (r *Router) RemoveSender(peerID string) {
 	delete(r.senders, peerID)
 }
 
-// WriteRTP writes buf[:n] to all registered senders.
+// writeRTPPacket fans out original to all registered senders. Each sender gets
+// its own copy of the RTP header so that per-sender rewriting is independent.
 // io.ErrClosedPipe errors are silently ignored; all other errors are logged.
-func (r *Router) WriteRTP(buf []byte, n int) {
+func (r *Router) writeRTPPacket(original *rtp.Packet) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	for peerID, sender := range r.senders {
-		if _, err := sender.Write(buf[:n]); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+	for peerID, entry := range r.senders {
+		// Copy the header; payload slice is shared (read-only after this point).
+		clone := *original
+		entry.rewriter.Rewrite(&clone)
+		if err := entry.track.WriteRTP(&clone); err != nil && !errors.Is(err, io.ErrClosedPipe) {
 			slog.Warn("failed to write RTP", "peerID", peerID, "error", err)
 		}
 	}
 }
 
-// ForwardPackets reads RTP packets from remote and fans them out via WriteRTP.
+// ForwardPackets reads RTP packets from remote and fans them out via writeRTPPacket.
 // It exits when the context is cancelled or remote.Read returns an error.
 func (r *Router) ForwardPackets(remote *webrtc.TrackRemote) {
-	buf := make([]byte, 1400)
+	buf := make([]byte, 1500)
 	for {
 		select {
 		case <-r.ctx.Done():
@@ -71,7 +87,12 @@ func (r *Router) ForwardPackets(remote *webrtc.TrackRemote) {
 		if err != nil {
 			return
 		}
-		r.WriteRTP(buf, n)
+		var pkt rtp.Packet
+		if err := pkt.Unmarshal(buf[:n]); err != nil {
+			slog.Warn("failed to unmarshal RTP packet", "error", err)
+			continue
+		}
+		r.writeRTPPacket(&pkt)
 	}
 }
 

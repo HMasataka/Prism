@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -25,23 +26,37 @@ func newTestTrack(t *testing.T) *webrtc.TrackLocalStaticRTP {
 	return track
 }
 
-// TestRouter_AddSender_WriteRTP_WritesToSender verifies that a packet written
-// via WriteRTP reaches the sender registered with AddSender.
-// Note: TrackLocalStaticRTP.Write returns io.ErrClosedPipe when no reader is
-// attached; the Router silently ignores that error, so we only verify that
-// WriteRTP does not panic and the sender map contains the expected entry.
-func TestRouter_AddSender_WriteRTP_WritesToSender(t *testing.T) {
+// newTestRTPPacket returns a minimal valid RTP packet for use in tests.
+func newTestRTPPacket() *rtp.Packet {
+	return &rtp.Packet{
+		Header: rtp.Header{
+			Version:        2,
+			PayloadType:    111,
+			SequenceNumber: 1,
+			Timestamp:      0,
+			SSRC:           1,
+		},
+		Payload: []byte{0x01, 0x02, 0x03},
+	}
+}
+
+// TestRouter_AddSender_writeRTPPacket_WritesToSender verifies that a packet
+// written via writeRTPPacket reaches the sender registered with AddSender.
+// Note: TrackLocalStaticRTP.WriteRTP returns io.ErrClosedPipe when no reader
+// is attached; the Router silently ignores that error, so we only verify that
+// writeRTPPacket does not panic and the sender map contains the expected entry.
+func TestRouter_AddSender_writeRTPPacket_WritesToSender(t *testing.T) {
 	// Given: a Router with one sender registered.
 	router := NewRouter(context.Background(), "test-publisher")
 	track := newTestTrack(t)
 	router.AddSender("peer-1", track)
 
-	// When: WriteRTP is called.
-	buf := []byte{0x80, 0x60, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01}
-	// Then: WriteRTP must not panic.
-	router.WriteRTP(buf, len(buf))
+	// When: writeRTPPacket is called.
+	pkt := newTestRTPPacket()
+	// Then: writeRTPPacket must not panic.
+	router.writeRTPPacket(pkt)
 
-	// And: the sender map contains the registered track.
+	// And: the sender map contains the registered entry.
 	router.mu.RLock()
 	defer router.mu.RUnlock()
 	if _, ok := router.senders["peer-1"]; !ok {
@@ -49,9 +64,9 @@ func TestRouter_AddSender_WriteRTP_WritesToSender(t *testing.T) {
 	}
 }
 
-// TestRouter_WriteRTP_FanOutToMultipleSenders verifies that WriteRTP fans out
-// to all registered senders.
-func TestRouter_WriteRTP_FanOutToMultipleSenders(t *testing.T) {
+// TestRouter_writeRTPPacket_FanOutToMultipleSenders verifies that writeRTPPacket
+// fans out to all registered senders.
+func TestRouter_writeRTPPacket_FanOutToMultipleSenders(t *testing.T) {
 	// Given: a Router with two senders registered.
 	router := NewRouter(context.Background(), "test-publisher")
 	track1 := newTestTrack(t)
@@ -59,9 +74,9 @@ func TestRouter_WriteRTP_FanOutToMultipleSenders(t *testing.T) {
 	router.AddSender("peer-1", track1)
 	router.AddSender("peer-2", track2)
 
-	// When: WriteRTP is called.
-	buf := []byte{0x80, 0x60, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01}
-	router.WriteRTP(buf, len(buf))
+	// When: writeRTPPacket is called.
+	pkt := newTestRTPPacket()
+	router.writeRTPPacket(pkt)
 
 	// Then: both senders remain registered (not removed due to error).
 	router.mu.RLock()
