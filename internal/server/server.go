@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -46,6 +47,7 @@ func NewServer(cfg *config.ServerConfig, rm *room.RoomManager) *Server {
 	mux.HandleFunc("GET /api/rooms", s.handleListRooms)
 	mux.HandleFunc("GET /api/rooms/{id}", s.handleGetRoom)
 	mux.HandleFunc("DELETE /api/rooms/{id}", s.handleDeleteRoom)
+	s.registerRecordingRoutes(mux)
 	s.httpServer = &http.Server{
 		Addr:    cfg.Addr,
 		Handler: mux,
@@ -88,6 +90,25 @@ func generateID() string {
 	b[6] = (b[6] & 0x0f) | 0x40
 	b[8] = (b[8] & 0x3f) | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+
+// requireAuth wraps an HTTP handler with JWT token authentication using the Bearer scheme.
+// If authentication fails, it returns 401 Unauthorized without calling next.
+func (s *Server) requireAuth(next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authHeader := r.Header.Get("Authorization")
+		token := strings.TrimPrefix(authHeader, "Bearer ")
+		if token == "" || token == authHeader {
+			jsonError(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if _, err := s.verifier.Verify(token); err != nil {
+			slog.Warn("requireAuth: token verification failed", "error", err)
+			jsonError(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next(w, r)
+	})
 }
 
 // sendError sends an error SignalingMessage to the client.
