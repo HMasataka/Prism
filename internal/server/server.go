@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/HMasataka/Prism/internal/room"
@@ -32,7 +33,7 @@ func NewServer(cfg *config.ServerConfig, rm *room.RoomManager) *Server {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", s.handleWebSocket)
-	mux.Handle("/web/", http.StripPrefix("/web/", http.FileServer(http.Dir("web"))))
+	mux.Handle("/web/", http.StripPrefix("/web/", http.FileServer(http.FS(os.DirFS("web")))))
 	s.httpServer = &http.Server{
 		Addr:    cfg.Addr,
 		Handler: mux,
@@ -88,7 +89,9 @@ func sendError(ctx context.Context, conn *websocket.Conn, code, message string) 
 
 // handleWebSocket handles a single WebSocket connection lifecycle.
 func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
-	wsConn, err := websocket.Accept(w, r, nil)
+	wsConn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		OriginPatterns: []string{"localhost:*", "127.0.0.1:*"},
+	})
 	if err != nil {
 		slog.Error("websocket accept failed", "error", err)
 		return
