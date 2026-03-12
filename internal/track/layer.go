@@ -3,6 +3,7 @@ package track
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 )
 
@@ -78,9 +79,22 @@ var ErrTooManyLayers = errors.New("track: layer table full (max 3 layers)")
 
 // Add registers a new RID/SSRC → Layer mapping.
 // It returns ErrTooManyLayers if a fourth mapping would be added.
+// If the SSRC is already registered under a different RID, the old entry is
+// removed with a warning before the new mapping is recorded.
 func (lt *LayerTable) Add(rid string, ssrc uint32, layer Layer) error {
 	lt.mu.Lock()
 	defer lt.mu.Unlock()
+	// SSRC duplicate check: if the SSRC is already mapped to a different RID,
+	// log a warning and remove the stale entry.
+	if existingLayer, ok := lt.bySSRC[ssrc]; ok {
+		if existingM := lt.layers[existingLayer]; existingM != nil && existingM.RID != rid {
+			slog.Warn("track: SSRC already registered under different RID, removing stale entry",
+				"ssrc", ssrc, "oldRID", existingM.RID, "newRID", rid)
+			delete(lt.byRID, existingM.RID)
+			delete(lt.layers, existingLayer)
+			delete(lt.bySSRC, ssrc)
+		}
+	}
 	if len(lt.layers) >= maxLayers {
 		return ErrTooManyLayers
 	}
@@ -88,6 +102,28 @@ func (lt *LayerTable) Add(rid string, ssrc uint32, layer Layer) error {
 	lt.layers[layer] = m
 	lt.byRID[rid] = layer
 	lt.bySSRC[ssrc] = layer
+	return nil
+}
+
+// UpdateSSRC updates the SSRC associated with the given RID. The old SSRC is
+// removed from the bySSRC index and the new one is registered. Returns an error
+// if the RID is not found.
+func (lt *LayerTable) UpdateSSRC(rid string, newSSRC uint32) error {
+	lt.mu.Lock()
+	defer lt.mu.Unlock()
+	layer, ok := lt.byRID[rid]
+	if !ok {
+		return fmt.Errorf("track: RID %q not found", rid)
+	}
+	m := lt.layers[layer]
+	if m == nil {
+		return fmt.Errorf("track: layer mapping missing for RID %q", rid)
+	}
+	// Remove old SSRC mapping.
+	delete(lt.bySSRC, m.SSRC)
+	// Register new SSRC.
+	m.SSRC = newSSRC
+	lt.bySSRC[newSSRC] = layer
 	return nil
 }
 

@@ -36,9 +36,13 @@ type CodecConfig struct {
 // A value of 0 means no limit.
 // DisconnectTimeout is how long to wait after a Disconnected state before
 // removing the peer. Defaults to 30 seconds.
+// OfferTimeout is the maximum duration allowed for the offer processing
+// pipeline (SetRemoteDescription → CreateAnswer → SetLocalDescription).
+// Defaults to 5 seconds.
 type RoomConfig struct {
 	MaxPeers          int
 	DisconnectTimeout time.Duration
+	OfferTimeout      time.Duration
 }
 
 // AuthConfig holds JWT authentication configuration.
@@ -74,7 +78,7 @@ func DefaultConfig() ServerConfig {
 			EnabledAudio: []string{"opus"},
 			EnabledVideo: []string{"h264"},
 		},
-		Room: RoomConfig{MaxPeers: 10, DisconnectTimeout: 30 * time.Second},
+		Room: RoomConfig{MaxPeers: 10, DisconnectTimeout: 30 * time.Second, OfferTimeout: 5 * time.Second},
 		Buffer: BufferConfig{
 			Size:     512,
 			MaxBytes: 2 * 1024 * 1024,

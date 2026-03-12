@@ -40,6 +40,7 @@ type Router struct {
 	filter        packetFilter
 	pliCallback   func(uint32)
 	nackRateLimit int
+	lastSSRC      uint32 // last observed SSRC from the publisher track
 }
 
 // NewRouter creates a Router with a cancellable context derived from parent.
@@ -157,6 +158,23 @@ func (r *Router) ForwardPackets(remote *webrtc.TrackRemote) {
 			continue
 		}
 		r.buffer.Store(&pkt)
+
+		// Detect SSRC changes and reset per-sender SeqMaps when the source SSRC changes.
+		pktSSRC := pkt.SSRC
+		r.mu.Lock()
+		if r.lastSSRC == 0 {
+			r.lastSSRC = pktSSRC
+		} else if r.lastSSRC != pktSSRC {
+			slog.Info("router: publisher SSRC changed, resetting seq maps",
+				"publisherID", r.PublisherID, "oldSSRC", r.lastSSRC, "newSSRC", pktSSRC)
+			r.lastSSRC = pktSSRC
+			bufSize := r.buffer.Size()
+			for _, entry := range r.senders {
+				entry.seqMap = buffer.NewSeqMap(bufSize)
+			}
+		}
+		r.mu.Unlock()
+
 		r.mu.RLock()
 		f := r.filter
 		pliCb := r.pliCallback

@@ -335,10 +335,17 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
+			offerTimeout := s.cfg.Room.OfferTimeout
+			if offerTimeout <= 0 {
+				offerTimeout = 5 * time.Second
+			}
+			offerCtx, offerCancel := context.WithTimeout(ctx, offerTimeout)
+
 			if err := pc.SetRemoteDescription(webrtc.SessionDescription{
 				Type: webrtc.SDPTypeOffer,
 				SDP:  payload.SDP,
 			}); err != nil {
+				offerCancel()
 				slog.Error("failed to set remote description", "peerID", peer.ID, "target", payload.Target, "error", err)
 				sendError(ctx, wsConn, "internal_error", "failed to set remote description")
 				continue
@@ -346,16 +353,27 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 			answer, err := pc.CreateAnswer(nil)
 			if err != nil {
+				offerCancel()
 				slog.Error("failed to create answer", "peerID", peer.ID, "target", payload.Target, "error", err)
 				sendError(ctx, wsConn, "internal_error", "failed to create answer")
 				continue
 			}
 
 			if err := pc.SetLocalDescription(answer); err != nil {
+				offerCancel()
 				slog.Error("failed to set local description", "peerID", peer.ID, "target", payload.Target, "error", err)
 				sendError(ctx, wsConn, "internal_error", "failed to set local description")
 				continue
 			}
+
+			// Check if the offer processing exceeded the timeout.
+			if err := offerCtx.Err(); err != nil {
+				offerCancel()
+				slog.Error("offer processing timed out", "peerID", peer.ID, "target", payload.Target)
+				sendError(ctx, wsConn, "timeout", "offer processing timed out")
+				continue
+			}
+			offerCancel()
 
 			answerPayload, _ := json.Marshal(signaling.SDPPayload{
 				SDP:    answer.SDP,

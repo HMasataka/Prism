@@ -62,14 +62,25 @@ func NewSimulcastRouter(parent context.Context, publisherID string, pubPC *webrt
 // AddLayer registers a new remote track as a simulcast layer. The Layer is
 // assigned automatically based on the current number of registered receivers:
 // 0 → LayerLow, 1 → LayerMid, 2 → LayerHigh. Returns an error if more than
-// three layers are added or if the SSRC/RID is already registered.
+// three layers are added. If the RID already exists, UpdateSSRC is called to
+// remap the SSRC without allocating a new layer slot.
 func (sr *SimulcastRouter) AddLayer(rid string, remote *webrtc.TrackRemote) error {
 	sr.mu.Lock()
 	defer sr.mu.Unlock()
 
+	ssrc := uint32(remote.SSRC())
+
+	// If the RID is already registered, update its SSRC instead of adding a new layer.
+	if _, ok := sr.layerTable.LayerForRID(rid); ok {
+		if err := sr.layerTable.UpdateSSRC(rid, ssrc); err != nil {
+			return err
+		}
+		slog.Info("simulcast layer SSRC updated", "publisherID", sr.PublisherID, "rid", rid, "newSSRC", ssrc)
+		return nil
+	}
+
 	idx := len(sr.receivers)
 	layer := track.Layer(idx) // LayerLow=0, LayerMid=1, LayerHigh=2
-	ssrc := uint32(remote.SSRC())
 	if err := sr.layerTable.Add(rid, ssrc, layer); err != nil {
 		return err
 	}
@@ -166,8 +177,20 @@ func (sr *SimulcastRouter) ForwardPackets(remote *webrtc.TrackRemote) {
 		ssrc := uint32(remote.SSRC())
 		packetLayer, ok := sr.layerTable.LayerForSSRC(ssrc)
 		if !ok {
-			// SSRC not yet registered; discard.
-			continue
+			// SSRC not registered; attempt to remap via RID.
+			rid := remote.RID()
+			if rid == "" {
+				continue
+			}
+			if err := sr.layerTable.UpdateSSRC(rid, ssrc); err != nil {
+				slog.Warn("simulcast: SSRC remap failed", "rid", rid, "ssrc", ssrc, "error", err)
+				continue
+			}
+			slog.Info("simulcast: SSRC remapped", "rid", rid, "ssrc", ssrc)
+			packetLayer, ok = sr.layerTable.LayerForSSRC(ssrc)
+			if !ok {
+				continue
+			}
 		}
 
 		if packetLayer != targetLayer {
