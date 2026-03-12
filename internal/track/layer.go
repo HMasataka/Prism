@@ -11,10 +11,11 @@ import (
 type Layer int
 
 const (
-	LayerAuto Layer = -1   // automatic layer selection driven by BWE
 	LayerLow  Layer = iota // lowest quality
 	LayerMid               // medium quality
 	LayerHigh              // highest quality
+
+	LayerAuto Layer = -1 // automatic layer selection driven by BWE
 )
 
 // maxLayers is the maximum number of simulcast layers supported.

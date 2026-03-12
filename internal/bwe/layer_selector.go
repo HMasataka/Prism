@@ -46,9 +46,8 @@ type LayerSelector struct {
 	mode         Mode
 	currentLayer track.Layer
 	lastSwitch   time.Time
-	// layerBitrates is indexed by track.Layer value.
-	// LayerLow=1, LayerMid=2, LayerHigh=3, so we need at least 4 slots.
-	layerBitrates [4]int64
+	// layerBitrates is indexed by track.Layer value (0=Low, 1=Mid, 2=High).
+	layerBitrates [3]int64
 }
 
 // NewLayerSelector returns a new LayerSelector with the given config.
