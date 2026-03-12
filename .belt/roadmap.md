@@ -135,8 +135,8 @@ prism/
 **ゴール**: pion/interceptor の GCC を活用した帯域推定と自動レイヤー選択を実装する
 **完動品としての価値**: ネットワーク帯域に応じて自動的に最適なレイヤーを選択する SFU
 
-- [ ] 帯域推定 (BWE): `internal/bwe/estimator.go`（GCC インターセプター統合、帯域推定値取得、OnBitrateChange コールバック、REMB/Transport-CC 対応）
-- [ ] 自動レイヤー選択: LayerSelector（推定帯域に基づく最適レイヤー選択、ヒステリシス: UP=120%, DOWN=80%）、手動指定優先との共存、`e2e/simulcast_test.go` 拡張。テストマトリクス #14 が通過すること
+- [x] 帯域推定 (BWE): `internal/bwe/estimator.go`（GCC インターセプター統合、帯域推定値取得、OnBitrateChange コールバック、REMB/Transport-CC 対応）
+- [x] 自動レイヤー選択: LayerSelector（推定帯域に基づく最適レイヤー選択、ヒステリシス: UP=120%, DOWN=80%）、手動指定優先との共存、`e2e/simulcast_test.go` 拡張。テストマトリクス #14 が通過すること
 
 ## v0.12 — gRPC シグナリング
 
