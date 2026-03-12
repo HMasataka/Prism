@@ -144,7 +144,7 @@ func (r *Room) iceServers() []webrtc.ICEServer {
 	return servers
 }
 
-// CreatePublisherPC creates a PeerConnection for the publisher role (recvonly audio).
+// CreatePublisherPC creates a PeerConnection for the publisher role (recvonly audio + video).
 func (r *Room) CreatePublisherPC(peerID string) (*webrtc.PeerConnection, error) {
 	pc, err := r.api.NewPeerConnection(webrtc.Configuration{
 		ICEServers: r.iceServers(),
@@ -157,6 +157,14 @@ func (r *Room) CreatePublisherPC(peerID string) (*webrtc.PeerConnection, error) 
 	}); err != nil {
 		_ = pc.Close()
 		return nil, err
+	}
+	if len(r.cfg.Codecs.EnabledVideo) > 0 {
+		if _, err = pc.AddTransceiverFromKind(webrtc.RTPCodecTypeVideo, webrtc.RTPTransceiverInit{
+			Direction: webrtc.RTPTransceiverDirectionRecvonly,
+		}); err != nil {
+			_ = pc.Close()
+			return nil, err
+		}
 	}
 	slog.Info("publisher PC created", "peerID", peerID)
 	return pc, nil
