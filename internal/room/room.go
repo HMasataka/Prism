@@ -28,6 +28,16 @@ type nackRouter interface {
 	HandleNACK(peerID string, nack *rtcp.TransportLayerNack) int
 }
 
+// audioMixerIntf is the interface satisfied by audio.Mixer (audiomix build tag).
+// When the audiomix tag is absent, initAudioMixer leaves audioMixer nil.
+type audioMixerIntf interface {
+	AddSource(peerID string, remote *webrtc.TrackRemote)
+	RemoveSource(peerID string)
+	AddSubscriber(peerID string, pc *webrtc.PeerConnection) (*webrtc.TrackLocalStaticRTP, error)
+	RemoveSubscriber(peerID string)
+	Close()
+}
+
 // svcTargetSetter is implemented by any SVC filter that supports layer targeting.
 type svcTargetSetter interface {
 	SetTargetLayers(maxSpatial, maxTemporal uint8) error
@@ -48,6 +58,7 @@ type Room struct {
 	cfg              *config.ServerConfig
 	bweRegistry      *bwe.BWERegistry
 	dcRelay          *datachannel.Relay
+	audioMixer       audioMixerIntf
 }
 
 // videoRTCPFeedback is the standard set of RTCP feedback messages for video codecs.
@@ -200,6 +211,7 @@ func NewRoom(id string, cfg *config.ServerConfig, parentCtx context.Context) (*R
 		r.setupBWEListener()
 	}
 	r.dcRelay = datachannel.NewRelay()
+	r.initAudioMixer()
 	return r, nil
 }
 
@@ -281,13 +293,17 @@ func (r *Room) CreateSubscriberPC(peerID string) (*webrtc.PeerConnection, error)
 // AddPeer adds a Peer to the room. Returns an error if the peerID already exists
 // or if the room has reached its maximum peer limit.
 // After adding the peer, notifies all pre-existing peers that a new peer has joined.
+// When the audio mixer is active, registers the peer as a subscriber so that the
+// mixer track is added to the peer's SubscriberPC before SubscribeExistingTracks
+// triggers SDP renegotiation.
 func (r *Room) AddPeer(peer *Peer) error {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if _, exists := r.peers[peer.ID]; exists {
+		r.mu.Unlock()
 		return fmt.Errorf("peer %q already exists in room %q", peer.ID, r.ID)
 	}
 	if max := r.cfg.Room.MaxPeers; max > 0 && len(r.peers) >= max {
+		r.mu.Unlock()
 		return fmt.Errorf("room %q is full: max peers (%d) reached", r.ID, max)
 	}
 	r.peers[peer.ID] = peer
@@ -308,6 +324,16 @@ func (r *Room) AddPeer(peer *Peer) error {
 		}
 		if err := p.SendMessage(msg); err != nil {
 			slog.Error("AddPeer: failed to send peer_joined", "peerID", id, "error", err)
+		}
+	}
+	r.mu.Unlock()
+
+	// Register the new peer as a mixer subscriber outside the lock to avoid
+	// holding the room mutex while calling pc.AddTrack (which may acquire
+	// PeerConnection-internal locks).
+	if r.audioMixer != nil && peer.SubscriberPC != nil {
+		if _, err := r.audioMixer.AddSubscriber(peer.ID, peer.SubscriberPC); err != nil {
+			slog.Error("AddPeer: audioMixer.AddSubscriber failed", "peerID", peer.ID, "error", err)
 		}
 	}
 
@@ -378,10 +404,10 @@ func (r *Room) SetLayerMode(streamID string, mode bwe.Mode) error {
 // Remaining peers are notified of the departure via peer_left message.
 func (r *Room) RemovePeer(peerID string) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 
 	peer, ok := r.peers[peerID]
 	if !ok {
+		r.mu.Unlock()
 		return
 	}
 	peer.Close()
@@ -435,6 +461,15 @@ func (r *Room) RemovePeer(peerID string) {
 	if len(r.peers) == 0 {
 		slog.Info("last peer left, cancelling room context", "roomID", r.ID)
 		r.cancel()
+	}
+	r.mu.Unlock()
+
+	// Clean up audio mixer source and subscriber for the departing peer outside
+	// the room lock to avoid holding the room mutex while calling Mixer internals
+	// (mirrors the same pattern used in AddPeer for AddSubscriber).
+	if r.audioMixer != nil {
+		r.audioMixer.RemoveSource(peerID)
+		r.audioMixer.RemoveSubscriber(peerID)
 	}
 }
 
@@ -639,6 +674,13 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 					"roomID", r.ID, "peerID", peer.ID, "trackID", trackID, "streamID", streamID,
 					"ssrc", remote.SSRC())
 				go sr.ForwardPackets(remote)
+				return
+			}
+
+			// If the audio mixer is active, route Opus tracks through it instead
+			// of creating a per-track Router.
+			if remote.Codec().RTPCodecCapability.MimeType == webrtc.MimeTypeOpus && r.audioMixer != nil {
+				r.audioMixer.AddSource(peer.ID, remote)
 				return
 			}
 
