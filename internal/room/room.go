@@ -10,6 +10,7 @@ import (
 	rtcphandler "github.com/HMasataka/Prism/internal/rtcp"
 	"github.com/HMasataka/Prism/internal/signaling"
 	"github.com/HMasataka/Prism/internal/track"
+	"github.com/HMasataka/Prism/internal/codec/vp9"
 	"github.com/HMasataka/Prism/pkg/config"
 	"github.com/pion/interceptor"
 	"github.com/pion/rtcp"
@@ -301,6 +302,26 @@ func (r *Room) SwitchLayer(trackID string, layer track.Layer) error {
 	return sr.SwitchLayer(layer)
 }
 
+// SetSVCTarget changes the SVC layer target for the given VP9 track.
+// It returns an error if the track is not found or does not have an SVCFilter set.
+func (r *Room) SetSVCTarget(trackID string, maxSpatial, maxTemporal uint8) error {
+	r.mu.RLock()
+	router, ok := r.routers[trackID]
+	r.mu.RUnlock()
+	if !ok {
+		return fmt.Errorf("router not found for track %q", trackID)
+	}
+	router.mu.RLock()
+	f := router.filter
+	router.mu.RUnlock()
+	svcFilter, ok := f.(*vp9.SVCFilter)
+	if !ok {
+		return fmt.Errorf("track %q does not have an SVCFilter", trackID)
+	}
+	svcFilter.SetTargetLayers(maxSpatial, maxTemporal)
+	return nil
+}
+
 // SubscribeExistingTracks adds all currently active tracks (from other peers)
 // to the given peer's SubscriberPC and sends a single renegotiation offer.
 // Routers whose trackLocal is nil (OnTrack not yet fired) are skipped.
@@ -468,6 +489,13 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 			slog.Info("router created", "roomID", r.ID, "trackID", trackID)
 
 			rtcpHandler := r.rtcpHandlerForPeer(peer.ID, peer.PublisherPC)
+
+			if remote.Codec().RTPCodecCapability.MimeType == webrtc.MimeTypeVP9 {
+				svcFilter, _ := vp9.NewSVCFilter(2, 2)
+				router.SetFilter(svcFilter, func(ssrc uint32) {
+					rtcpHandler.ForwardPLI(ssrc)
+				})
+			}
 
 			r.mu.RLock()
 			otherPeers := make([]*Peer, 0, len(r.peers))

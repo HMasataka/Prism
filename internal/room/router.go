@@ -22,6 +22,11 @@ type senderEntry struct {
 	seqMap   *buffer.SeqMap
 }
 
+// packetFilter decides whether an RTP packet should be forwarded to subscribers.
+type packetFilter interface {
+	Allow(pkt *rtp.Packet) bool
+}
+
 // Router performs fan-out RTP forwarding from a single publisher track to
 // N subscriber tracks. The interface is N:N-ready; v0.1 validates with 1:1.
 type Router struct {
@@ -32,6 +37,8 @@ type Router struct {
 	cancel      context.CancelFunc
 	PublisherID string // peerID of the publisher that owns this Router
 	buffer      *buffer.RTPBuffer
+	filter      packetFilter
+	pliCallback func(uint32)
 }
 
 // NewRouter creates a Router with a cancellable context derived from parent.
@@ -45,6 +52,16 @@ func NewRouter(parent context.Context, publisherID string, bufferSize int) *Rout
 		PublisherID: publisherID,
 		buffer:      buffer.NewRTPBuffer(bufferSize),
 	}
+}
+
+// SetFilter sets a packetFilter on the Router. Pass nil to remove filtering.
+// pliCb is called with the track SSRC when the filter signals NeedsPLI.
+// It is safe to call SetFilter before ForwardPackets starts.
+func (r *Router) SetFilter(f packetFilter, pliCb func(uint32)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.filter = f
+	r.pliCallback = pliCb
 }
 
 // SetTrackLocal stores the TrackLocalStaticRTP produced by this Router's publisher.
@@ -137,6 +154,21 @@ func (r *Router) ForwardPackets(remote *webrtc.TrackRemote) {
 			continue
 		}
 		r.buffer.Store(&pkt)
+		r.mu.RLock()
+		f := r.filter
+		pliCb := r.pliCallback
+		r.mu.RUnlock()
+		if f != nil && !f.Allow(&pkt) {
+			continue
+		}
+		if pliCb != nil {
+			type pliChecker interface {
+				NeedsPLI() bool
+			}
+			if checker, ok := f.(pliChecker); ok && checker.NeedsPLI() {
+				pliCb(pkt.SSRC)
+			}
+		}
 		r.writeRTPPacket(&pkt)
 	}
 }
