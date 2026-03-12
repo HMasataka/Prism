@@ -26,20 +26,78 @@ type Room struct {
 	cfg     *config.ServerConfig
 }
 
-// newMediaEngine creates a MediaEngine with Opus audio only registered.
-func newMediaEngine() (*webrtc.MediaEngine, error) {
+// videoRTCPFeedback is the standard set of RTCP feedback messages for video codecs.
+var videoRTCPFeedback = []webrtc.RTCPFeedback{
+	{Type: "goog-remb"},
+	{Type: "ccm", Parameter: "fir"},
+	{Type: "nack"},
+	{Type: "nack", Parameter: "pli"},
+}
+
+// newMediaEngine creates a MediaEngine with codecs registered according to cfg.
+func newMediaEngine(cfg config.CodecConfig) (*webrtc.MediaEngine, error) {
 	m := &webrtc.MediaEngine{}
-	if err := m.RegisterCodec(webrtc.RTPCodecParameters{
-		RTPCodecCapability: webrtc.RTPCodecCapability{
-			MimeType:    webrtc.MimeTypeOpus,
-			ClockRate:   48000,
-			Channels:    2,
-			SDPFmtpLine: "minptime=10;useinbandfec=1",
-		},
-		PayloadType: 111,
-	}, webrtc.RTPCodecTypeAudio); err != nil {
-		return nil, err
+
+	// Audio codecs
+	for _, codec := range cfg.EnabledAudio {
+		switch codec {
+		case "opus":
+			if err := m.RegisterCodec(webrtc.RTPCodecParameters{
+				RTPCodecCapability: webrtc.RTPCodecCapability{
+					MimeType:    webrtc.MimeTypeOpus,
+					ClockRate:   48000,
+					Channels:    2,
+					SDPFmtpLine: "minptime=10;useinbandfec=1",
+				},
+				PayloadType: 111,
+			}, webrtc.RTPCodecTypeAudio); err != nil {
+				return nil, err
+			}
+		}
 	}
+
+	// Video codecs
+	for _, codec := range cfg.EnabledVideo {
+		switch codec {
+		case "h264":
+			if err := m.RegisterCodec(webrtc.RTPCodecParameters{
+				RTPCodecCapability: webrtc.RTPCodecCapability{
+					MimeType:     "video/H264",
+					ClockRate:    90000,
+					SDPFmtpLine:  "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+					RTCPFeedback: videoRTCPFeedback,
+				},
+				PayloadType: 106,
+			}, webrtc.RTPCodecTypeVideo); err != nil {
+				return nil, err
+			}
+		case "vp9":
+			if err := m.RegisterCodec(webrtc.RTPCodecParameters{
+				RTPCodecCapability: webrtc.RTPCodecCapability{
+					MimeType:     "video/VP9",
+					ClockRate:    90000,
+					SDPFmtpLine:  "profile-id=0",
+					RTCPFeedback: videoRTCPFeedback,
+				},
+				PayloadType: 98,
+			}, webrtc.RTPCodecTypeVideo); err != nil {
+				return nil, err
+			}
+		case "av1":
+			if err := m.RegisterCodec(webrtc.RTPCodecParameters{
+				RTPCodecCapability: webrtc.RTPCodecCapability{
+					MimeType:     "video/AV1",
+					ClockRate:    90000,
+					SDPFmtpLine:  "",
+					RTCPFeedback: videoRTCPFeedback,
+				},
+				PayloadType: 35,
+			}, webrtc.RTPCodecTypeVideo); err != nil {
+				return nil, err
+			}
+		}
+	}
+
 	return m, nil
 }
 
@@ -57,7 +115,7 @@ func newAPI(m *webrtc.MediaEngine) (*webrtc.API, error) {
 
 // NewRoom creates a Room with its own cancellable context derived from parentCtx.
 func NewRoom(id string, cfg *config.ServerConfig, parentCtx context.Context) (*Room, error) {
-	m, err := newMediaEngine()
+	m, err := newMediaEngine(cfg.Codecs)
 	if err != nil {
 		return nil, err
 	}
