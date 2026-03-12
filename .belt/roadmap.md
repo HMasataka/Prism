@@ -105,8 +105,8 @@ prism/
 **ゴール**: JWT トークンによる認証と DoS 耐性を導入する
 **完動品としての価値**: 認証付きで外部公開可能な SFU になる
 
-- [ ] JWT 認証: 依存追加（`golang-jwt/jwt/v5`）、`internal/auth/jwt.go`（JWT 検証、Claims: RoomID/ParticipantID/CanPublish）、`pkg/config` に `AuthConfig` 追加、WebSocket 接続時の認証（join メッセージの token フィールド）、Publish 権限チェック
-- [ ] セキュリティ強化: NACK 攻撃耐性（レート制限強化）、異常切断ハンドリング（30 秒以内にリソース解放）、Room 管理 HTTP API（作成・削除・一覧）
+- [x] JWT 認証: 依存追加（`golang-jwt/jwt/v5`）、`internal/auth/jwt.go`（JWT 検証、Claims: RoomID/ParticipantID/CanPublish）、`pkg/config` に `AuthConfig` 追加、WebSocket 接続時の認証（join メッセージの token フィールド）、Publish 権限チェック
+- [x] セキュリティ強化: NACK 攻撃耐性（レート制限強化）、異常切断ハンドリング（30 秒以内にリソース解放）、Room 管理 HTTP API（作成・削除・一覧）
 
 ## v0.9 — エッジケース + 品質強化
 
