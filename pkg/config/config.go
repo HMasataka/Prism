@@ -51,6 +51,18 @@ type AuthConfig struct {
 	Secret  string
 }
 
+// AudioMixConfig holds server-side audio mixing configuration.
+// Enabled controls whether the audio mix feature is active.
+// MaxSources is the maximum number of concurrent audio sources.
+// BufferDepth is the number of frames held in each source's ring buffer.
+// FrameSizeMs is the Opus frame size in milliseconds (e.g. 20).
+type AudioMixConfig struct {
+	Enabled     bool
+	MaxSources  int
+	BufferDepth int
+	FrameSizeMs int
+}
+
 // BWEConfig holds Bandwidth Estimation (BWE) configuration.
 // Enabled controls whether BWE layer selection (LayerSelector + BitrateProbe)
 // is active for SimulcastRouters.
@@ -89,6 +101,7 @@ type ServerConfig struct {
 	RTCP           RTCPConfig
 	Auth           AuthConfig
 	BWE            BWEConfig
+	AudioMix       AudioMixConfig
 	AllowedOrigins []string
 }
 
@@ -126,6 +139,12 @@ func DefaultConfig() ServerConfig {
 			HysteresisDown:  0.8,
 			MinHoldDuration: 2 * time.Second,
 			ProbeWindow:     1 * time.Second,
+		},
+		AudioMix: AudioMixConfig{
+			Enabled:     false,
+			MaxSources:  10,
+			BufferDepth: 3,
+			FrameSizeMs: 20,
 		},
 		AllowedOrigins: []string{"localhost:*", "127.0.0.1:*"},
 	}
