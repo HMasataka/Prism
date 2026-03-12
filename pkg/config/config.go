@@ -75,6 +75,26 @@ type RecordingConfig struct {
 	MaxConcurrent int
 }
 
+// TURNConfig holds TURN server configuration.
+// Addr is the address the TURN server listens on (default ":3478").
+// Realm is the TURN realm (default "prism").
+// AuthSecret is the shared secret used for time-limited TURN credentials.
+// PublicIP is the public IP address of the TURN server.
+// MinPort is the minimum UDP relay port (default 49152).
+// MaxPort is the maximum UDP relay port (default 65535).
+// CredentialTTL is the lifetime of TURN credentials (default 24h).
+// URL is the TURN URL distributed to clients (e.g. "turn:example.com:3478").
+type TURNConfig struct {
+	Addr          string
+	Realm         string
+	AuthSecret    string
+	PublicIP      string
+	MinPort       uint16
+	MaxPort       uint16
+	CredentialTTL time.Duration
+	URL           string
+}
+
 // CascadeConfig holds multi-node relay (cascade) configuration.
 // Enabled controls whether this node participates in cascade relay.
 // PeerURLs is the list of peer node URLs to connect to.
@@ -138,6 +158,7 @@ type ServerConfig struct {
 	AudioMix       AudioMixConfig
 	Recording      RecordingConfig
 	Cascade        CascadeConfig
+	TURN           TURNConfig
 	AllowedOrigins []string
 }
 
@@ -194,6 +215,13 @@ func DefaultConfig() ServerConfig {
 			NodeTimeout:         15 * time.Second,
 			ReconnectBackoff:    1 * time.Second,
 			MaxReconnectBackoff: 30 * time.Second,
+		},
+		TURN: TURNConfig{
+			Addr:          ":3478",
+			Realm:         "prism",
+			MinPort:       49152,
+			MaxPort:       65535,
+			CredentialTTL: 24 * time.Hour,
 		},
 		AllowedOrigins: []string{"localhost:*", "127.0.0.1:*"},
 	}

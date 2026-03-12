@@ -106,6 +106,39 @@ func TestDefaultConfig_Cascade(t *testing.T) {
 	}
 }
 
+// TestDefaultConfig_TURN verifies that DefaultConfig populates TURNConfig with
+// the documented default values.
+func TestDefaultConfig_TURN(t *testing.T) {
+	// Given/When: DefaultConfig is called.
+	cfg := config.DefaultConfig()
+	turn := cfg.TURN
+
+	tests := []struct {
+		name string
+		got  interface{}
+		want interface{}
+	}{
+		{"TURN.Addr", turn.Addr, ":3478"},
+		{"TURN.Realm", turn.Realm, "prism"},
+		{"TURN.MinPort", turn.MinPort, uint16(49152)},
+		{"TURN.MaxPort", turn.MaxPort, uint16(65535)},
+		{"TURN.CredentialTTL", turn.CredentialTTL, 24 * time.Hour},
+		{"TURN.AuthSecret", turn.AuthSecret, ""},
+		{"TURN.PublicIP", turn.PublicIP, ""},
+		{"TURN.URL", turn.URL, ""},
+	}
+
+	for _, tc := range tests {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			// Then: the value matches the expected default.
+			if tc.got != tc.want {
+				t.Errorf("%s: got %v, want %v", tc.name, tc.got, tc.want)
+			}
+		})
+	}
+}
+
 // TestDefaultConfig_BWE verifies that DefaultConfig populates BWEConfig with
 // the documented default values.
 func TestDefaultConfig_BWE(t *testing.T) {

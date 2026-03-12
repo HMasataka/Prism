@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/HMasataka/Prism/internal/cascade"
 	grpcserver "github.com/HMasataka/Prism/internal/grpc"
@@ -49,6 +50,17 @@ func main() {
 	}
 	if v := os.Getenv("PRISM_CASCADE_SHARED_SECRET"); v != "" {
 		cfg.Cascade.SharedSecret = v
+	}
+	if v := os.Getenv("PRISM_TURN_AUTH_SECRET"); v != "" {
+		cfg.TURN.AuthSecret = v
+	}
+	if v := os.Getenv("PRISM_TURN_CREDENTIAL_TTL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			cfg.TURN.CredentialTTL = d
+		}
+	}
+	if v := os.Getenv("PRISM_TURN_URL"); v != "" {
+		cfg.TURN.URL = v
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
