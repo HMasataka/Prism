@@ -151,7 +151,7 @@ prism/
 **ゴール**: データチャネルメッセージをルーム内の参加者間で中継する
 **完動品としての価値**: テキストチャット等のデータ通信が SFU 経由で可能
 
-- [ ] DataChannel リレー: `internal/datachannel/relay.go`（メッセージ受信 → ルーム内ブロードキャスト）、PeerConnection への DataChannel 統合、チャネルラベルによるフィルタリング基盤、`e2e/datachannel_test.go`。テストマトリクス #15 が通過すること
+- [x] DataChannel リレー: `internal/datachannel/relay.go`（メッセージ受信 → ルーム内ブロードキャスト）、PeerConnection への DataChannel 統合、チャネルラベルによるフィルタリング基盤、`e2e/datachannel_test.go`。テストマトリクス #15 が通過すること
 
 ## v0.14 — 音声ミキシング
 
