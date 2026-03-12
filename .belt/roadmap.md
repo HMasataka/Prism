@@ -42,9 +42,9 @@ prism/
 **ゴール**: Go モジュール初期化、WebSocket シグナリング、最小の 1:1 Opus 音声パススルーを動作させる
 **完動品としての価値**: Publisher が送った音声を Subscriber がそのまま受信できる最小の SFU が動作する
 
-- [ ] プロジェクト初期化: `go mod init`、依存追加（`pion/webrtc/v4`、WebSocket ライブラリ）、`cmd/prism/main.go` エントリポイント作成、`pkg/config/config.go` に `ServerConfig` のみ定義
-- [ ] WebSocket シグナリングサーバー: `internal/server/server.go` に HTTP サーバー + WebSocket エンドポイント実装。メッセージ型は join/offer/answer/candidate のみ（拡張可能な構造にすること）。SDP/ICE 交換で PeerConnection が CONNECTED 状態になること
-- [ ] 最小ルーム + 音声パススルー: `internal/room/room.go` + `internal/room/manager.go`（1 ルーム、1:1 接続）、`internal/room/router.go`（Router 最小実装、**N:N 拡張を見越した設計**）、OnTrack で受信 → そのまま転送（リライトなし）、context.Context でライフサイクル管理
+- [x] プロジェクト初期化: `go mod init`、依存追加（`pion/webrtc/v4`、WebSocket ライブラリ）、`cmd/prism/main.go` エントリポイント作成、`pkg/config/config.go` に `ServerConfig` のみ定義
+- [x] WebSocket シグナリングサーバー: `internal/server/server.go` に HTTP サーバー + WebSocket エンドポイント実装。メッセージ型は join/offer/answer/candidate のみ（拡張可能な構造にすること）。SDP/ICE 交換で PeerConnection が CONNECTED 状態になること
+- [x] 最小ルーム + 音声パススルー: `internal/room/room.go` + `internal/room/manager.go`（1 ルーム、1:1 接続）、`internal/room/router.go`（Router 最小実装、**N:N 拡張を見越した設計**）、OnTrack で受信 → そのまま転送（リライトなし）、context.Context でライフサイクル管理
 
 ## v0.2 — E2E テスト基盤 + SSRC/SeqNum リライト
 
