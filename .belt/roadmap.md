@@ -69,9 +69,9 @@ prism/
 **ゴール**: 複数参加者がルームに参加・離脱でき、全員のメディアが相互に配信される N:N 会議を実現する
 **完動品としての価値**: 複数人のビデオ会議が SFU 経由で動作する
 
-- [ ] N:N ルーム対応: Room を N:N に拡張（publishers/subscribers マップ管理）、Router の fan-out を N:N に拡張（1 Receiver → N Sender の動的追加/削除）、`pkg/config` に `RoomConfig` 追加（MaxPublishers: 10、MaxSubscribers: 100）
-- [ ] シグナリング拡張: subscribe/unsubscribe/track_added/track_removed メッセージ対応、購読管理（ルーム参加時に全トラックを自動購読、不要なものを解除する方式）
-- [ ] 参加者離脱処理: context キャンセルによるリソースクリーンアップ、退出通知、goleak による goroutine リーク検出。テストマトリクス #11, #12 が通過すること
+- [x] N:N ルーム対応: Room を N:N に拡張（publishers/subscribers マップ管理）、Router の fan-out を N:N に拡張（1 Receiver → N Sender の動的追加/削除）、`pkg/config` に `RoomConfig` 追加（MaxPublishers: 10、MaxSubscribers: 100）
+- [x] シグナリング拡張: subscribe/unsubscribe/track_added/track_removed メッセージ対応、購読管理（ルーム参加時に全トラックを自動購読、不要なものを解除する方式）
+- [x] 参加者離脱処理: context キャンセルによるリソースクリーンアップ、退出通知、goleak による goroutine リーク検出。テストマトリクス #11, #12 が通過すること
 
 ## v0.5 — H.264 Simulcast
 
