@@ -230,6 +230,67 @@ func (r *Room) RemovePeer(peerID string) {
 	}
 }
 
+// SubscribeExistingTracks adds all currently active tracks (from other peers)
+// to the given peer's SubscriberPC and sends a single renegotiation offer.
+// Routers whose trackLocal is nil (OnTrack not yet fired) are skipped.
+func (r *Room) SubscribeExistingTracks(peer *Peer) error {
+	r.mu.RLock()
+	type routerEntry struct {
+		router     *Router
+		trackLocal *webrtc.TrackLocalStaticRTP
+	}
+	entries := make([]routerEntry, 0, len(r.routers))
+	for _, router := range r.routers {
+		if router.PublisherID == peer.ID {
+			continue
+		}
+		tl := router.TrackLocal()
+		if tl == nil {
+			continue
+		}
+		entries = append(entries, routerEntry{router: router, trackLocal: tl})
+	}
+	r.mu.RUnlock()
+
+	if len(entries) == 0 {
+		return nil
+	}
+
+	for _, e := range entries {
+		if _, err := peer.SubscriberPC.AddTrack(e.trackLocal); err != nil {
+			slog.Error("SubscribeExistingTracks: failed to add track", "peerID", peer.ID, "error", err)
+			continue
+		}
+		e.router.AddSender(peer.ID, e.trackLocal)
+	}
+
+	offer, err := peer.SubscriberPC.CreateOffer(nil)
+	if err != nil {
+		return fmt.Errorf("SubscribeExistingTracks: create offer: %w", err)
+	}
+	if err := peer.SubscriberPC.SetLocalDescription(offer); err != nil {
+		return fmt.Errorf("SubscribeExistingTracks: set local description: %w", err)
+	}
+
+	if peer.SendMessage != nil {
+		payload, _ := json.Marshal(signaling.SDPPayload{
+			SDP:    offer.SDP,
+			Type:   "offer",
+			Target: "subscriber",
+		})
+		msg := signaling.SignalingMessage{
+			Type:    signaling.TypeOffer,
+			Payload: payload,
+		}
+		if err := peer.SendMessage(msg); err != nil {
+			return fmt.Errorf("SubscribeExistingTracks: send offer: %w", err)
+		}
+	}
+
+	slog.Info("SubscribeExistingTracks: sent offer", "peerID", peer.ID, "trackCount", len(entries))
+	return nil
+}
+
 // SetupOnTrack registers the OnTrack callback on the Peer's Publisher PC.
 // When a track arrives it creates a Router, adds senders to all other Peers,
 // sends Subscriber PC offers, and starts the packet forwarding loop.

@@ -179,6 +179,10 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 			rm.SetupOnTrack(peer)
 
+			if err := rm.SubscribeExistingTracks(peer); err != nil {
+				slog.Warn("SubscribeExistingTracks failed", "peerID", peerID, "error", err)
+			}
+
 			// Set OnICECandidate for Publisher PC.
 			peer.PublisherPC.OnICECandidate(func(c *webrtc.ICECandidate) {
 				if c == nil {

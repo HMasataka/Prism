@@ -23,6 +23,7 @@ type senderEntry struct {
 type Router struct {
 	mu          sync.RWMutex
 	senders     map[string]*senderEntry
+	trackLocal  *webrtc.TrackLocalStaticRTP
 	ctx         context.Context
 	cancel      context.CancelFunc
 	PublisherID string // peerID of the publisher that owns this Router
@@ -37,6 +38,21 @@ func NewRouter(parent context.Context, publisherID string) *Router {
 		cancel:      cancel,
 		PublisherID: publisherID,
 	}
+}
+
+// SetTrackLocal stores the TrackLocalStaticRTP produced by this Router's publisher.
+func (r *Router) SetTrackLocal(t *webrtc.TrackLocalStaticRTP) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.trackLocal = t
+}
+
+// TrackLocal returns the TrackLocalStaticRTP stored by SetTrackLocal.
+// Returns nil if SetTrackLocal has not been called yet.
+func (r *Router) TrackLocal() *webrtc.TrackLocalStaticRTP {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.trackLocal
 }
 
 // AddSender registers a subscriber's TrackLocalStaticRTP under peerID.
