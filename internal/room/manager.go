@@ -97,6 +97,28 @@ func (rm *RoomManager) GetRoom(roomID string) (*RoomInfo, bool) {
 	return info, true
 }
 
+// FindRoom returns the Room for the given roomID.
+// Returns false if the room does not exist.
+func (rm *RoomManager) FindRoom(roomID string) (*Room, bool) {
+	rm.mu.RLock()
+	r, ok := rm.rooms[roomID]
+	rm.mu.RUnlock()
+	return r, ok
+}
+
+// CountRecording returns the number of rooms that are currently recording.
+func (rm *RoomManager) CountRecording() int {
+	rm.mu.RLock()
+	defer rm.mu.RUnlock()
+	count := 0
+	for _, r := range rm.rooms {
+		if r.IsRecording() {
+			count++
+		}
+	}
+	return count
+}
+
 // DeleteRoom removes all peers from the room and deletes it from the manager.
 // Returns false if the room does not exist.
 func (rm *RoomManager) DeleteRoom(roomID string) bool {

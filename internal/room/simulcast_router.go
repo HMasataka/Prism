@@ -11,6 +11,7 @@ import (
 
 	"github.com/HMasataka/Prism/internal/buffer"
 	"github.com/HMasataka/Prism/internal/bwe"
+	"github.com/HMasataka/Prism/internal/recording"
 	"github.com/HMasataka/Prism/internal/track"
 	"github.com/HMasataka/Prism/pkg/config"
 	"github.com/pion/rtcp"
@@ -28,21 +29,22 @@ type layerReceiver struct {
 // subscriber tracks. Only packets whose layer matches targetLayer are
 // forwarded; all others are discarded.
 type SimulcastRouter struct {
-	mu            sync.RWMutex
-	layerTable    *track.LayerTable
-	receivers     map[track.Layer]*layerReceiver
-	senders       map[string]*senderEntry
-	trackLocal    *webrtc.TrackLocalStaticRTP
-	targetLayer   track.Layer
-	pubPC         *webrtc.PeerConnection // publisher PC used to send PLI/FIR RTCP
-	ctx           context.Context
-	cancel        context.CancelFunc
-	PublisherID   string
-	buffer        *buffer.RTPBuffer
-	nackRateLimit int
-	lastReceived  map[track.Layer]time.Time
-	layerSelector *bwe.LayerSelector
-	bitrateProbe  *bwe.BitrateProbe
+	mu              sync.RWMutex
+	layerTable      *track.LayerTable
+	receivers       map[track.Layer]*layerReceiver
+	senders         map[string]*senderEntry
+	trackLocal      *webrtc.TrackLocalStaticRTP
+	targetLayer     track.Layer
+	pubPC           *webrtc.PeerConnection // publisher PC used to send PLI/FIR RTCP
+	ctx             context.Context
+	cancel          context.CancelFunc
+	PublisherID     string
+	buffer          *buffer.RTPBuffer
+	nackRateLimit   int
+	lastReceived    map[track.Layer]time.Time
+	layerSelector   *bwe.LayerSelector
+	bitrateProbe    *bwe.BitrateProbe
+	recordingSink   recording.RecordingSink
 }
 
 // NewSimulcastRouter creates a SimulcastRouter with a cancellable context
@@ -108,6 +110,14 @@ func (sr *SimulcastRouter) AddLayer(rid string, remote *webrtc.TrackRemote) erro
 	return nil
 }
 
+// SetRecordingSink sets the RecordingSink that receives a copy of every High
+// layer RTP packet forwarded by this SimulcastRouter. Pass nil to disable recording.
+func (sr *SimulcastRouter) SetRecordingSink(sink recording.RecordingSink) {
+	sr.mu.Lock()
+	defer sr.mu.Unlock()
+	sr.recordingSink = sink
+}
+
 // SetTrackLocal stores the TrackLocalStaticRTP used to distribute RTP to
 // subscribers.
 func (sr *SimulcastRouter) SetTrackLocal(t *webrtc.TrackLocalStaticRTP) {
@@ -121,6 +131,17 @@ func (sr *SimulcastRouter) TrackLocal() *webrtc.TrackLocalStaticRTP {
 	sr.mu.RLock()
 	defer sr.mu.RUnlock()
 	return sr.trackLocal
+}
+
+// CodecMimeType returns the MIME type of the codec used by this SimulcastRouter's track.
+// Returns an empty string if the track has not been set yet.
+func (sr *SimulcastRouter) CodecMimeType() string {
+	sr.mu.RLock()
+	defer sr.mu.RUnlock()
+	if sr.trackLocal == nil {
+		return ""
+	}
+	return sr.trackLocal.Codec().MimeType
 }
 
 // AddSender registers a subscriber's local track under peerID.
@@ -233,6 +254,16 @@ func (sr *SimulcastRouter) ForwardPackets(remote *webrtc.TrackRemote) {
 		// Record packet for BWE bitrate measurement (before targetLayer filter).
 		if sr.bitrateProbe != nil {
 			sr.bitrateProbe.RecordPacket(packetLayer, n)
+		}
+
+		// Forward High layer packets to the recording sink before targetLayer filter.
+		if packetLayer == track.LayerHigh {
+			sr.mu.RLock()
+			sink := sr.recordingSink
+			sr.mu.RUnlock()
+			if sink != nil {
+				sink.WriteRTP(&pkt, remote.Codec().RTPCodecCapability.MimeType)
+			}
 		}
 
 		if packetLayer != targetLayer {

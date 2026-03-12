@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/HMasataka/Prism/internal/buffer"
+	"github.com/HMasataka/Prism/internal/recording"
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
@@ -30,17 +31,18 @@ type packetFilter interface {
 // Router performs fan-out RTP forwarding from a single publisher track to
 // N subscriber tracks. The interface is N:N-ready; v0.1 validates with 1:1.
 type Router struct {
-	mu            sync.RWMutex
-	senders       map[string]*senderEntry
-	trackLocal    *webrtc.TrackLocalStaticRTP
-	ctx           context.Context
-	cancel        context.CancelFunc
-	PublisherID   string // peerID of the publisher that owns this Router
-	buffer        *buffer.RTPBuffer
-	filter        packetFilter
-	pliCallback   func(uint32)
-	nackRateLimit int
-	lastSSRC      uint32 // last observed SSRC from the publisher track
+	mu              sync.RWMutex
+	senders         map[string]*senderEntry
+	trackLocal      *webrtc.TrackLocalStaticRTP
+	ctx             context.Context
+	cancel          context.CancelFunc
+	PublisherID     string // peerID of the publisher that owns this Router
+	buffer          *buffer.RTPBuffer
+	filter          packetFilter
+	pliCallback     func(uint32)
+	nackRateLimit   int
+	lastSSRC        uint32 // last observed SSRC from the publisher track
+	recordingSink   recording.RecordingSink
 }
 
 // NewRouter creates a Router with a cancellable context derived from parent.
@@ -68,6 +70,14 @@ func (r *Router) SetFilter(f packetFilter, pliCb func(uint32)) {
 	r.pliCallback = pliCb
 }
 
+// SetRecordingSink sets the RecordingSink that receives a copy of every RTP
+// packet forwarded by this Router. Pass nil to disable recording.
+func (r *Router) SetRecordingSink(sink recording.RecordingSink) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.recordingSink = sink
+}
+
 // SetTrackLocal stores the TrackLocalStaticRTP produced by this Router's publisher.
 func (r *Router) SetTrackLocal(t *webrtc.TrackLocalStaticRTP) {
 	r.mu.Lock()
@@ -81,6 +91,17 @@ func (r *Router) TrackLocal() *webrtc.TrackLocalStaticRTP {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.trackLocal
+}
+
+// CodecMimeType returns the MIME type of the codec used by this Router's track.
+// Returns an empty string if the track has not been set yet.
+func (r *Router) CodecMimeType() string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.trackLocal == nil {
+		return ""
+	}
+	return r.trackLocal.Codec().MimeType
 }
 
 // AddSender registers a subscriber's TrackLocalStaticRTP under peerID.
@@ -186,6 +207,7 @@ func (r *Router) ForwardPackets(remote *webrtc.TrackRemote) {
 		r.mu.RLock()
 		f := r.filter
 		pliCb := r.pliCallback
+		sink := r.recordingSink
 		r.mu.RUnlock()
 		if f != nil {
 			if pliCb != nil {
@@ -199,6 +221,9 @@ func (r *Router) ForwardPackets(remote *webrtc.TrackRemote) {
 			if !f.Allow(&pkt) {
 				continue
 			}
+		}
+		if sink != nil {
+			sink.WriteRTP(&pkt, remote.Codec().RTPCodecCapability.MimeType)
 		}
 		r.writeRTPPacket(&pkt)
 	}

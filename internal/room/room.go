@@ -12,6 +12,7 @@ import (
 	"github.com/HMasataka/Prism/internal/codec/av1"
 	"github.com/HMasataka/Prism/internal/codec/vp9"
 	"github.com/HMasataka/Prism/internal/datachannel"
+	"github.com/HMasataka/Prism/internal/recording"
 	rtcphandler "github.com/HMasataka/Prism/internal/rtcp"
 	"github.com/HMasataka/Prism/internal/signaling"
 	"github.com/HMasataka/Prism/internal/track"
@@ -59,6 +60,7 @@ type Room struct {
 	bweRegistry      *bwe.BWERegistry
 	dcRelay          *datachannel.Relay
 	audioMixer       audioMixerIntf
+	recording        recording.RecordingSession
 }
 
 // videoRTCPFeedback is the standard set of RTCP feedback messages for video codecs.
@@ -458,11 +460,20 @@ func (r *Room) RemovePeer(peerID string) {
 		}
 	}
 
-	if len(r.peers) == 0 {
+	isLastPeer := len(r.peers) == 0
+	if isLastPeer {
 		slog.Info("last peer left, cancelling room context", "roomID", r.ID)
 		r.cancel()
 	}
 	r.mu.Unlock()
+
+	// If this was the last peer and the room is recording, stop the recording
+	// to finalize files before the room context is cancelled.
+	if isLastPeer {
+		if err := r.StopRecording(); err != nil {
+			slog.Error("RemovePeer: failed to stop recording on last peer departure", "roomID", r.ID, "error", err)
+		}
+	}
 
 	// Clean up audio mixer source and subscriber for the departing peer outside
 	// the room lock to avoid holding the room mutex while calling Mixer internals
@@ -697,6 +708,16 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 
 			router := NewRouter(r.ctx, peer.ID, r.cfg.Buffer.Size, r.nackRateLimit())
 			router.SetTrackLocal(trackLocal)
+			r.mu.RLock()
+			recSession := r.recording
+			r.mu.RUnlock()
+			if recSession != nil {
+				if sink, err := recSession.AddTrack(trackID, remote.Codec().RTPCodecCapability.MimeType); err != nil {
+					slog.Error("SetupOnTrack: failed to add track to recording session", "trackID", trackID, "error", err)
+				} else if sink != nil {
+					router.SetRecordingSink(sink)
+				}
+			}
 			r.mu.Lock()
 			r.routers[trackID] = router
 			r.mu.Unlock()
@@ -796,6 +817,16 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 				return
 			}
 			sr.SetTrackLocal(trackLocal)
+			r.mu.RLock()
+			recSession := r.recording
+			r.mu.RUnlock()
+			if recSession != nil {
+				if sink, err := recSession.AddTrack(remote.ID(), remote.Codec().RTPCodecCapability.MimeType); err != nil {
+					slog.Error("SetupOnTrack: failed to add simulcast track to recording session", "trackID", remote.ID(), "error", err)
+				} else if sink != nil {
+					sr.SetRecordingSink(sink)
+				}
+			}
 			r.simulcastRouters[streamID] = sr
 			r.mu.Unlock()
 
