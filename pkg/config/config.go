@@ -13,11 +13,19 @@ type CodecConfig struct {
 	EnabledVideo []string
 }
 
+// RoomConfig holds per-room configuration.
+// MaxPeers is the maximum number of peers allowed in a room.
+// A value of 0 means no limit.
+type RoomConfig struct {
+	MaxPeers int
+}
+
 // ServerConfig holds configuration for the server.
 type ServerConfig struct {
 	Addr       string
 	ICEServers []ICEServer
 	Codecs     CodecConfig
+	Room       RoomConfig
 }
 
 // DefaultConfig returns a ServerConfig with default values.
@@ -33,5 +41,6 @@ func DefaultConfig() ServerConfig {
 			EnabledAudio: []string{"opus"},
 			EnabledVideo: []string{"h264"},
 		},
+		Room: RoomConfig{MaxPeers: 10},
 	}
 }

@@ -182,12 +182,16 @@ func (r *Room) CreateSubscriberPC(peerID string) (*webrtc.PeerConnection, error)
 	return pc, nil
 }
 
-// AddPeer adds a Peer to the room. Returns an error if the peerID already exists.
+// AddPeer adds a Peer to the room. Returns an error if the peerID already exists
+// or if the room has reached its maximum peer limit.
 func (r *Room) AddPeer(peer *Peer) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, exists := r.peers[peer.ID]; exists {
 		return fmt.Errorf("peer %q already exists in room %q", peer.ID, r.ID)
+	}
+	if max := r.cfg.Room.MaxPeers; max > 0 && len(r.peers) >= max {
+		return fmt.Errorf("room %q is full: max peers (%d) reached", r.ID, max)
 	}
 	r.peers[peer.ID] = peer
 	slog.Info("peer added", "roomID", r.ID, "peerID", peer.ID)
@@ -247,6 +251,7 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 
 		// Step 3: Create Router and register it.
 		router := NewRouter(r.ctx, peer.ID)
+		router.SetTrackLocal(trackLocal)
 		r.mu.Lock()
 		r.routers[trackID] = router
 		r.mu.Unlock()
