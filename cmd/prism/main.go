@@ -25,6 +25,9 @@ func main() {
 	if authSecret := os.Getenv("PRISM_AUTH_SECRET"); authSecret != "" {
 		cfg.Auth.Secret = authSecret
 	}
+	if grpcAddr := os.Getenv("PRISM_GRPC_ADDR"); grpcAddr != "" {
+		cfg.GRPCAddr = grpcAddr
+	}
 	if iceURL := os.Getenv("PRISM_ICE_URL"); iceURL != "" {
 		cfg.ICEServers = []config.ICEServer{{
 			URLs:       []string{iceURL},

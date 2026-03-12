@@ -52,7 +52,13 @@ type AuthConfig struct {
 }
 
 // BWEConfig holds Bandwidth Estimation (BWE) configuration.
-// Enabled controls whether GCC-based BWE is active for subscriber peers.
+// Enabled controls whether BWE layer selection (LayerSelector + BitrateProbe)
+// is active for SimulcastRouters.
+// GCCEnabled controls whether the GCC-based send-side bandwidth estimator is
+// used for the subscriber PeerConnection. GCCEnabled requires Enabled = true
+// and proper transport-cc header extension negotiation between SFU and client.
+// When GCCEnabled = false, bandwidth changes must be injected externally (e.g.
+// via Room.InjectEstimatedBitrate).
 // InitialBitrate is the starting estimated bitrate in bps (default: 1_000_000).
 // MinBitrate is the lower bound in bps (default: 50_000).
 // MaxBitrate is the upper bound in bps (default: 50_000_000).
@@ -62,6 +68,7 @@ type AuthConfig struct {
 // ProbeWindow is the sliding window used by BitrateProbe (default: 1s).
 type BWEConfig struct {
 	Enabled         bool
+	GCCEnabled      bool          // enables GCC subscriber API (requires Enabled=true)
 	InitialBitrate  int           // bps (default: 1_000_000)
 	MinBitrate      int           // bps (default: 50_000)
 	MaxBitrate      int           // bps (default: 50_000_000)
@@ -74,6 +81,7 @@ type BWEConfig struct {
 // ServerConfig holds configuration for the server.
 type ServerConfig struct {
 	Addr           string
+	GRPCAddr       string
 	ICEServers     []ICEServer
 	Codecs         CodecConfig
 	Room           RoomConfig
@@ -87,7 +95,8 @@ type ServerConfig struct {
 // DefaultConfig returns a ServerConfig with default values.
 func DefaultConfig() ServerConfig {
 	return ServerConfig{
-		Addr: ":8080",
+		Addr:     ":8080",
+		GRPCAddr: ":50051",
 		ICEServers: []ICEServer{
 			{
 				URLs: []string{"stun:stun.l.google.com:19302"},
@@ -109,6 +118,7 @@ func DefaultConfig() ServerConfig {
 		Auth: AuthConfig{Enabled: false},
 		BWE: BWEConfig{
 			Enabled:         false,
+			GCCEnabled:      false,
 			InitialBitrate:  1_000_000,
 			MinBitrate:      50_000,
 			MaxBitrate:      50_000_000,
