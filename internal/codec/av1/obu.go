@@ -11,13 +11,9 @@ var ErrTruncatedOBU = errors.New("av1: truncated OBU")
 
 // OBU type constants (AV1 spec Table 6).
 const (
-	obuTypeSequenceHeader     = 1
-	obuTypeTemporalDelimiter  = 2
-	obuTypeFrameHeader        = 3
-	obuTypeMetadata           = 5
-	obuTypeFrame              = 6
-	obuTypeRedundantFrameHeader = 7
-	obuTypePadding            = 15
+	obuTypeSequenceHeader    = 1
+	obuTypeTemporalDelimiter = 2
+	obuTypeFrame             = 6
 )
 
 // Descriptor holds the parsed fields extracted from an AV1 RTP payload.
@@ -114,23 +110,20 @@ func Parse(payload []byte) (Descriptor, error) {
 			obuHdrSize = 2
 		}
 
-		obuData := obuPayload[obuHdrSize:]
+		obuBody := obuPayload[obuHdrSize:]
 
 		// When W==0 or sizeFromAggHeader==false and obu_has_size_field==1,
 		// read the OBU size to know where this OBU ends within the remainder.
 		if !sizeFromAggHeader && obuHasSizeField == 1 {
-			sz, n, err := decodeLEB128(obuData)
+			sz, n, err := decodeLEB128(obuBody)
 			if err != nil {
 				return Descriptor{}, ErrTruncatedOBU
 			}
-			obuData = obuData[n:]
-			if int(sz) > len(obuData) {
+			if int(sz) > len(obuBody[n:]) {
 				return Descriptor{}, ErrTruncatedOBU
 			}
 			// Advance idx past this OBU: header + size bytes + obu body.
-			obuBodyStart := idx + obuHdrSize + n
-			idx = obuBodyStart + int(sz)
-			obuData = obuData[:sz]
+			idx += obuHdrSize + n + int(sz)
 		} else if !sizeFromAggHeader {
 			// W==0 but obu_has_size_field==0: consume remainder (valid only for
 			// the last OBU in a packet).
@@ -142,9 +135,7 @@ func Parse(payload []byte) (Descriptor, error) {
 			desc.IsKeyframe = true
 		}
 
-		// OBU_TEMPORAL_DELIMITER resets layer context but does not provide
-		// layer info by itself.
-		_ = obuData
+		// Note: OBU body is not consumed — current logic only needs type + layer info.
 	}
 
 	return desc, nil

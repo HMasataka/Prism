@@ -59,22 +59,22 @@ func TestDecodeLEB128(t *testing.T) {
 		{
 			name:    "empty input",
 			data:    []byte{},
-			wantErr: ErrInvalidLEB128,
+			wantErr: errInvalidLEB128,
 		},
 		{
 			name:    "nil input",
 			data:    nil,
-			wantErr: ErrInvalidLEB128,
+			wantErr: errInvalidLEB128,
 		},
 		{
 			name:    "9 bytes exceeds limit",
 			data:    []byte{0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01},
-			wantErr: ErrInvalidLEB128,
+			wantErr: errInvalidLEB128,
 		},
 		{
 			name:    "continuation bit never cleared",
 			data:    []byte{0x80, 0x80, 0x80},
-			wantErr: ErrInvalidLEB128,
+			wantErr: errInvalidLEB128,
 		},
 		{
 			name:          "extra bytes after value are ignored",
