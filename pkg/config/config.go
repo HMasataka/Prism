@@ -1,8 +1,26 @@
 package config
 
+import "time"
+
 // ICEServer represents an ICE server configuration.
 type ICEServer struct {
 	URLs []string
+}
+
+// BufferConfig holds RTP ring buffer configuration.
+// Size is the number of slots in the ring buffer (default 512).
+// MaxBytes is the memory limit in bytes (default 2MB).
+type BufferConfig struct {
+	Size     int
+	MaxBytes int
+}
+
+// RTCPConfig holds RTCP feedback configuration.
+// PLIThrottleInterval is the minimum interval between PLI requests (default 1s).
+// NACKRateLimit is the maximum number of NACK responses per second (default 100).
+type RTCPConfig struct {
+	PLIThrottleInterval time.Duration
+	NACKRateLimit       int
 }
 
 // CodecConfig holds codec configuration for the server.
@@ -26,6 +44,8 @@ type ServerConfig struct {
 	ICEServers []ICEServer
 	Codecs     CodecConfig
 	Room       RoomConfig
+	Buffer     BufferConfig
+	RTCP       RTCPConfig
 }
 
 // DefaultConfig returns a ServerConfig with default values.
@@ -42,5 +62,13 @@ func DefaultConfig() ServerConfig {
 			EnabledVideo: []string{"h264"},
 		},
 		Room: RoomConfig{MaxPeers: 10},
+		Buffer: BufferConfig{
+			Size:     512,
+			MaxBytes: 2 * 1024 * 1024,
+		},
+		RTCP: RTCPConfig{
+			PLIThrottleInterval: time.Second,
+			NACKRateLimit:       100,
+		},
 	}
 }
