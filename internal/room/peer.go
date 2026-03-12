@@ -32,6 +32,11 @@ func NewPeer(parent context.Context, id string) *Peer {
 	}
 }
 
+// Context returns the Peer's context, which is cancelled when Close is called.
+func (p *Peer) Context() context.Context {
+	return p.ctx
+}
+
 // Close cancels the Peer's context and closes both PeerConnections.
 func (p *Peer) Close() {
 	p.cancel()

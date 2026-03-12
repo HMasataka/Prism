@@ -143,7 +143,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			peerID := generateID()
 			peer = room.NewPeer(ctx, peerID)
 			peer.SendMessage = func(m signaling.SignalingMessage) error {
-				return wsjson.Write(ctx, wsConn, m)
+				return wsjson.Write(peer.Context(), wsConn, m)
 			}
 
 			pubPC, err := rm.CreatePublisherPC(peerID)
@@ -175,21 +175,20 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 				if c == nil {
 					return
 				}
+				ci := c.ToJSON()
+				sdpMid := ""
+				if ci.SDPMid != nil {
+					sdpMid = *ci.SDPMid
+				}
+				var sdpMLineIndex uint16
+				if ci.SDPMLineIndex != nil {
+					sdpMLineIndex = *ci.SDPMLineIndex
+				}
 				payload, _ := json.Marshal(signaling.CandidatePayload{
-					Candidate:     c.ToJSON().Candidate,
-					SDPMid:        func() string {
-						if c.ToJSON().SDPMid != nil {
-							return *c.ToJSON().SDPMid
-						}
-						return ""
-					}(),
-					SDPMLineIndex: func() uint16 {
-						if c.ToJSON().SDPMLineIndex != nil {
-							return *c.ToJSON().SDPMLineIndex
-						}
-						return 0
-					}(),
-					Target: "publisher",
+					Candidate:     ci.Candidate,
+					SDPMid:        sdpMid,
+					SDPMLineIndex: sdpMLineIndex,
+					Target:        "publisher",
 				})
 				m := signaling.SignalingMessage{Type: signaling.TypeCandidate, Payload: payload}
 				if err := wsjson.Write(ctx, wsConn, m); err != nil {
@@ -202,21 +201,20 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 				if c == nil {
 					return
 				}
+				ci := c.ToJSON()
+				sdpMid := ""
+				if ci.SDPMid != nil {
+					sdpMid = *ci.SDPMid
+				}
+				var sdpMLineIndex uint16
+				if ci.SDPMLineIndex != nil {
+					sdpMLineIndex = *ci.SDPMLineIndex
+				}
 				payload, _ := json.Marshal(signaling.CandidatePayload{
-					Candidate:     c.ToJSON().Candidate,
-					SDPMid:        func() string {
-						if c.ToJSON().SDPMid != nil {
-							return *c.ToJSON().SDPMid
-						}
-						return ""
-					}(),
-					SDPMLineIndex: func() uint16 {
-						if c.ToJSON().SDPMLineIndex != nil {
-							return *c.ToJSON().SDPMLineIndex
-						}
-						return 0
-					}(),
-					Target: "subscriber",
+					Candidate:     ci.Candidate,
+					SDPMid:        sdpMid,
+					SDPMLineIndex: sdpMLineIndex,
+					Target:        "subscriber",
 				})
 				m := signaling.SignalingMessage{Type: signaling.TypeCandidate, Payload: payload}
 				if err := wsjson.Write(ctx, wsConn, m); err != nil {
@@ -229,7 +227,16 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 				slog.Info("publisher PC connection state changed", "peerID", peerID, "state", state)
 				if state == webrtc.PeerConnectionStateFailed || state == webrtc.PeerConnectionStateClosed {
 					slog.Info("publisher PC failed/closed, cleaning up", "peerID", peerID)
-					peer.Close()
+					currentRoom.RemovePeer(peerID)
+				}
+			})
+
+			// Set OnConnectionStateChange for Subscriber PC.
+			peer.SubscriberPC.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
+				slog.Info("subscriber PC connection state changed", "peerID", peerID, "state", state)
+				if state == webrtc.PeerConnectionStateFailed || state == webrtc.PeerConnectionStateClosed {
+					slog.Info("subscriber PC failed/closed, cleaning up", "peerID", peerID)
+					currentRoom.RemovePeer(peerID)
 				}
 			})
 

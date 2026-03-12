@@ -3,7 +3,7 @@ package room
 import (
 	"context"
 	"encoding/json"
-	"io"
+	"fmt"
 	"log/slog"
 	"sync"
 
@@ -116,10 +116,13 @@ func (r *Room) CreateSubscriberPC(peerID string) (*webrtc.PeerConnection, error)
 	return pc, nil
 }
 
-// AddPeer adds a Peer to the room.
+// AddPeer adds a Peer to the room. Returns an error if the peerID already exists.
 func (r *Room) AddPeer(peer *Peer) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if _, exists := r.peers[peer.ID]; exists {
+		return fmt.Errorf("peer %q already exists in room %q", peer.ID, r.ID)
+	}
 	r.peers[peer.ID] = peer
 	slog.Info("peer added", "roomID", r.ID, "peerID", peer.ID)
 	return nil
@@ -139,10 +142,16 @@ func (r *Room) RemovePeer(peerID string) {
 	delete(r.peers, peerID)
 	slog.Info("peer removed", "roomID", r.ID, "peerID", peerID)
 
-	// Remove this peer's sender from all routers.
+	// Remove this peer's sender from all routers and close any routers
+	// owned by the departing peer (publisher departure).
 	for trackID, router := range r.routers {
 		router.RemoveSender(peerID)
 		slog.Debug("sender removed from router", "trackID", trackID, "peerID", peerID)
+		if router.PublisherID == peerID {
+			router.Close()
+			delete(r.routers, trackID)
+			slog.Debug("router closed and removed", "trackID", trackID, "peerID", peerID)
+		}
 	}
 
 	if len(r.peers) == 0 {
@@ -171,7 +180,7 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 		}
 
 		// Step 3: Create Router and register it.
-		router := NewRouter(r.ctx)
+		router := NewRouter(r.ctx, peer.ID)
 		r.mu.Lock()
 		r.routers[trackID] = router
 		r.mu.Unlock()
@@ -224,19 +233,7 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 			}
 		}
 
-		// Step 5 & 6: Forward RTP packets in a goroutine.
-		go func() {
-			buf := make([]byte, 1400)
-			for {
-				n, _, err := remote.Read(buf)
-				if err != nil {
-					if err != io.EOF {
-						slog.Debug("track read error", "trackID", trackID, "error", err)
-					}
-					return
-				}
-				router.WriteRTP(buf, n)
-			}
-		}()
+		// Step 5 & 6: Forward RTP packets via Router (context-aware, stops on cancel or read error).
+		go router.ForwardPackets(remote)
 	})
 }

@@ -13,19 +13,21 @@ import (
 // Router performs fan-out RTP forwarding from a single publisher track to
 // N subscriber tracks. The interface is N:N-ready; v0.1 validates with 1:1.
 type Router struct {
-	mu      sync.RWMutex
-	senders map[string]*webrtc.TrackLocalStaticRTP
-	ctx     context.Context
-	cancel  context.CancelFunc
+	mu          sync.RWMutex
+	senders     map[string]*webrtc.TrackLocalStaticRTP
+	ctx         context.Context
+	cancel      context.CancelFunc
+	PublisherID string // peerID of the publisher that owns this Router
 }
 
 // NewRouter creates a Router with a cancellable context derived from parent.
-func NewRouter(parent context.Context) *Router {
+func NewRouter(parent context.Context, publisherID string) *Router {
 	ctx, cancel := context.WithCancel(parent)
 	return &Router{
-		senders: make(map[string]*webrtc.TrackLocalStaticRTP),
-		ctx:     ctx,
-		cancel:  cancel,
+		senders:     make(map[string]*webrtc.TrackLocalStaticRTP),
+		ctx:         ctx,
+		cancel:      cancel,
+		PublisherID: publisherID,
 	}
 }
 
