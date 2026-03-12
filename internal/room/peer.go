@@ -2,6 +2,7 @@ package room
 
 import (
 	"context"
+	"sync"
 
 	"github.com/HMasataka/Prism/internal/signaling"
 	"github.com/pion/webrtc/v4"
@@ -23,6 +24,9 @@ type Peer struct {
 	SendMessage func(msg signaling.SignalingMessage) error
 	ctx         context.Context
 	cancel      context.CancelFunc
+	// renego serializes subscriber-side renegotiation offers so that
+	// concurrent OnDataChannel events do not race on SetLocalDescription.
+	renego sync.Mutex
 }
 
 // NewPeer creates a Peer with its own cancellable context derived from parent.

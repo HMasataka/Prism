@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/HMasataka/Prism/internal/bwe"
 	"github.com/HMasataka/Prism/internal/codec/av1"
@@ -855,29 +856,88 @@ func (r *Room) SetupOnDataChannel(peer *Peer) {
 			}
 			r.dcRelay.RegisterSubscriberChannel(entry.id, label, subDC)
 
-			offer, err := entry.p.SubscriberPC.CreateOffer(nil)
-			if err != nil {
-				slog.Error("SetupOnDataChannel: failed to create offer", "peerID", entry.id, "error", err)
-				continue
-			}
-			if err := entry.p.SubscriberPC.SetLocalDescription(offer); err != nil {
-				slog.Error("SetupOnDataChannel: failed to set local description", "peerID", entry.id, "error", err)
-				continue
-			}
-			if entry.p.SendMessage != nil {
-				payload, _ := json.Marshal(signaling.SDPPayload{
-					SDP:    offer.SDP,
-					Type:   "offer",
-					Target: "subscriber",
-				})
-				msg := signaling.SignalingMessage{
-					Type:    signaling.TypeOffer,
-					Payload: payload,
-				}
-				if err := entry.p.SendMessage(msg); err != nil {
-					slog.Error("SetupOnDataChannel: failed to send offer", "peerID", entry.id, "error", err)
-				}
-			}
+			// Wait for the subscriber PC to reach stable state before sending
+			// a new offer, since OnTrack may have already triggered an offer
+			// that has not yet been answered.
+			go r.sendSubscriberOfferWhenStable(entry.p, entry.id)
 		}
 	})
+}
+
+// sendSubscriberOfferWhenStable waits until the subscriber PC reaches stable
+// signaling state, then creates and sends a renegotiation offer. This avoids
+// the race where OnDataChannel and OnTrack both try to call SetLocalDescription
+// concurrently on the same subscriber PC.
+func (r *Room) sendSubscriberOfferWhenStable(p *Peer, peerID string) {
+	// Serialize per-peer renegotiation: if two DCs are created in rapid
+	// succession, only one offer (containing both) will be sent.
+	p.renego.Lock()
+	defer p.renego.Unlock()
+
+	const maxWait = 5 * time.Second
+	const pollInterval = 20 * time.Millisecond
+	deadline := time.NewTimer(maxWait)
+	defer deadline.Stop()
+	poll := time.NewTicker(pollInterval)
+	defer poll.Stop()
+
+waitLoop:
+	for {
+		if p.SubscriberPC.SignalingState() == webrtc.SignalingStateStable {
+			break waitLoop
+		}
+		select {
+		case <-p.Context().Done():
+			return
+		case <-deadline.C:
+			slog.Warn("sendSubscriberOfferWhenStable: timed out waiting for stable state", "peerID", peerID)
+			return
+		case <-poll.C:
+		}
+	}
+
+	// Check whether the local description already includes a DataChannel section.
+	// If it does, the DC was negotiated in a previous offer and no renegotiation
+	// is needed. This handles the case where OnDataChannel fires before OnTrack
+	// and the DC was included in the initial track offer.
+	if ld := p.SubscriberPC.LocalDescription(); ld != nil {
+		sess, err := ld.Unmarshal()
+		if err == nil {
+			alreadyNegotiated := false
+			for _, m := range sess.MediaDescriptions {
+				if m.MediaName.Media == "application" {
+					alreadyNegotiated = true
+					break
+				}
+			}
+			if alreadyNegotiated {
+				slog.Debug("sendSubscriberOfferWhenStable: DC already negotiated, skipping renegotiation", "peerID", peerID)
+				return
+			}
+		}
+	}
+	offer, err := p.SubscriberPC.CreateOffer(nil)
+	if err != nil {
+		slog.Error("sendSubscriberOfferWhenStable: failed to create offer", "peerID", peerID, "error", err)
+		return
+	}
+	if err := p.SubscriberPC.SetLocalDescription(offer); err != nil {
+		slog.Error("sendSubscriberOfferWhenStable: failed to set local description", "peerID", peerID, "error", err)
+		return
+	}
+	slog.Info("sendSubscriberOfferWhenStable: sent renegotiation offer", "peerID", peerID)
+	if p.SendMessage != nil {
+		payload, _ := json.Marshal(signaling.SDPPayload{
+			SDP:    offer.SDP,
+			Type:   "offer",
+			Target: "subscriber",
+		})
+		msg := signaling.SignalingMessage{
+			Type:    signaling.TypeOffer,
+			Payload: payload,
+		}
+		if err := p.SendMessage(msg); err != nil {
+			slog.Error("sendSubscriberOfferWhenStable: failed to send offer", "peerID", peerID, "error", err)
+		}
+	}
 }
