@@ -10,7 +10,12 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	goleak.VerifyTestMain(m)
+	// RoomManager.GetOrCreate spawns a goroutine that waits on r.ctx.Done() to
+	// remove rooms when all peers leave. In E2E tests no peers are added so the
+	// room context is never cancelled; ignore these monitor goroutines.
+	goleak.VerifyTestMain(m,
+		goleak.IgnoreTopFunction("github.com/HMasataka/Prism/internal/room.(*RoomManager).GetOrCreate.func1"),
+	)
 }
 
 // newRelayTestTrack creates a TrackLocalStaticRTP for use in relay tests.

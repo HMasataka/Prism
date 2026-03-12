@@ -5,8 +5,10 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
+	"github.com/HMasataka/Prism/internal/cascade"
 	grpcserver "github.com/HMasataka/Prism/internal/grpc"
 	"github.com/HMasataka/Prism/internal/room"
 	"github.com/HMasataka/Prism/internal/server"
@@ -36,6 +38,18 @@ func main() {
 			Credential: os.Getenv("PRISM_ICE_CREDENTIAL"),
 		}}
 	}
+	if v := os.Getenv("PRISM_CASCADE_ENABLED"); v != "" {
+		cfg.Cascade.Enabled = v == "true"
+	}
+	if v := os.Getenv("PRISM_CASCADE_LISTEN_ADDR"); v != "" {
+		cfg.Cascade.ListenAddr = v
+	}
+	if v := os.Getenv("PRISM_CASCADE_PEER_URLS"); v != "" {
+		cfg.Cascade.PeerURLs = strings.Split(v, ",")
+	}
+	if v := os.Getenv("PRISM_CASCADE_SHARED_SECRET"); v != "" {
+		cfg.Cascade.SharedSecret = v
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -43,7 +57,7 @@ func main() {
 	roomManager := room.NewRoomManager(&cfg)
 	srv := server.NewServer(&cfg, roomManager)
 
-	errCh := make(chan error, 2)
+	errCh := make(chan error, 3)
 
 	slog.Info("starting prism server", "addr", cfg.Addr)
 	go func() {
@@ -65,7 +79,22 @@ func main() {
 				errCh <- nil
 			}
 		}()
-		serverCount = 2
+		serverCount++
+	}
+
+	var cm *cascade.CascadeManager
+	if cfg.Cascade.Enabled {
+		cm = cascade.NewCascadeManager(&cfg.Cascade, roomManager)
+		roomManager.SetCascadeNotifier(cm)
+		slog.Info("starting cascade relay", "listenAddr", cfg.Cascade.ListenAddr)
+		go func() {
+			if err := cm.Start(ctx); err != nil {
+				errCh <- err
+			} else {
+				errCh <- nil
+			}
+		}()
+		serverCount++
 	}
 
 	var exitCode int
@@ -75,6 +104,10 @@ func main() {
 			stop()
 			exitCode = 1
 		}
+	}
+
+	if cm != nil {
+		cm.Stop()
 	}
 
 	slog.Info("server stopped")
