@@ -62,6 +62,11 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 }
 
+// Handler returns the HTTP handler used by the server.
+func (s *Server) Handler() http.Handler {
+	return s.httpServer.Handler
+}
+
 // generateID generates a UUID v4 using crypto/rand.
 func generateID() string {
 	b := make([]byte, 16)
