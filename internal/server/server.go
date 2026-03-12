@@ -419,14 +419,14 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 				sendError(ctx, wsConn, "invalid_payload", "invalid svc_layer payload")
 				continue
 			}
-			if payload.MaxSpatialLayer > 3 {
+			if payload.MaxSpatialLayer < 0 || payload.MaxSpatialLayer > 3 {
 				slog.Error("svc_layer: maxSpatialLayer out of range", "maxSpatialLayer", payload.MaxSpatialLayer)
-				sendError(ctx, wsConn, "invalid_layer", "maxSpatialLayer must be <= 3")
+				sendError(ctx, wsConn, "invalid_layer", "maxSpatialLayer must be 0-3")
 				continue
 			}
-			if payload.MaxTemporalLayer > 7 {
+			if payload.MaxTemporalLayer < 0 || payload.MaxTemporalLayer > 7 {
 				slog.Error("svc_layer: maxTemporalLayer out of range", "maxTemporalLayer", payload.MaxTemporalLayer)
-				sendError(ctx, wsConn, "invalid_layer", "maxTemporalLayer must be <= 7")
+				sendError(ctx, wsConn, "invalid_layer", "maxTemporalLayer must be 0-7")
 				continue
 			}
 			if currentRoom != nil {

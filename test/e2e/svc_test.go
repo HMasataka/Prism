@@ -339,17 +339,17 @@ func TestSVCFilterOnlyTargetLayers(t *testing.T) {
 	defer deadline.Stop()
 
 	var pkts []receivedPkt
-	for len(pkts) < totalPackets {
+	collectDone := false
+	for !collectDone && len(pkts) < totalPackets {
 		select {
 		case p := <-received:
 			pkts = append(pkts, p)
 		case <-deadline.C:
 			t.Logf("TestSVCFilterOnlyTargetLayers: timeout after receiving %d/%d packets", len(pkts), totalPackets)
-			goto verify
+			collectDone = true
 		}
 	}
 
-verify:
 	// 11. All 4 layer combos should have been received.
 	if len(pkts) != totalPackets {
 		t.Errorf("TestSVCFilterOnlyTargetLayers: expected %d packets, got %d", totalPackets, len(pkts))
@@ -565,17 +565,17 @@ func TestSVCLayerChange(t *testing.T) {
 	defer deadline.Stop()
 
 	var pkts []seqLayerPkt
-	for len(pkts) < expectedTotal {
+	collectDone := false
+	for !collectDone && len(pkts) < expectedTotal {
 		select {
 		case p := <-received:
 			pkts = append(pkts, p)
 		case <-deadline.C:
 			t.Logf("TestSVCLayerChange: timeout after receiving %d/%d packets", len(pkts), expectedTotal)
-			goto verify
+			collectDone = true
 		}
 	}
 
-verify:
 	if len(pkts) < 2 {
 		t.Errorf("TestSVCLayerChange: too few packets received (%d)", len(pkts))
 		return

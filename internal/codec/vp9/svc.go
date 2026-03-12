@@ -43,12 +43,17 @@ func NewSVCFilter(maxSpatial, maxTemporal uint8) (*SVCFilter, error) {
 
 // SetTargetLayers queues a layer target change. The change takes effect when
 // the next keyframe arrives. A PLI is flagged so the caller can request one.
-func (f *SVCFilter) SetTargetLayers(maxSpatial, maxTemporal uint8) {
+// Returns ErrInvalidLayer if maxSpatial > 3 or maxTemporal > 7.
+func (f *SVCFilter) SetTargetLayers(maxSpatial, maxTemporal uint8) error {
+	if maxSpatial > 3 || maxTemporal > 7 {
+		return ErrInvalidLayer
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pending = layerTarget{spatial: maxSpatial, temporal: maxTemporal}
 	f.hasPending = true
 	f.needsPLI = true
+	return nil
 }
 
 // NeedsPLI reports whether a PLI should be sent to the remote. It returns true
@@ -110,6 +115,10 @@ func (f *SVCFilter) Allow(pkt *rtp.Packet) bool {
 	// Record this SID as forwarded for this pictureID.
 	if desc.HasPictureID {
 		slot := desc.PictureID % 256
+		if desc.StartOfFrame && desc.SID == 0 {
+			// Clear the slot on the first packet of a new frame to avoid stale data.
+			f.forwarded[slot] = 0
+		}
 		f.forwarded[slot] |= 1 << desc.SID
 	}
 

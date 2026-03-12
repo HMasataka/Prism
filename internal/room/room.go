@@ -318,8 +318,7 @@ func (r *Room) SetSVCTarget(trackID string, maxSpatial, maxTemporal uint8) error
 	if !ok {
 		return fmt.Errorf("track %q does not have an SVCFilter", trackID)
 	}
-	svcFilter.SetTargetLayers(maxSpatial, maxTemporal)
-	return nil
+	return svcFilter.SetTargetLayers(maxSpatial, maxTemporal)
 }
 
 // SubscribeExistingTracks adds all currently active tracks (from other peers)
@@ -491,10 +490,14 @@ func (r *Room) SetupOnTrack(peer *Peer) {
 			rtcpHandler := r.rtcpHandlerForPeer(peer.ID, peer.PublisherPC)
 
 			if remote.Codec().RTPCodecCapability.MimeType == webrtc.MimeTypeVP9 {
-				svcFilter, _ := vp9.NewSVCFilter(2, 2)
-				router.SetFilter(svcFilter, func(ssrc uint32) {
-					rtcpHandler.ForwardPLI(ssrc)
-				})
+				svcFilter, err := vp9.NewSVCFilter(2, 2)
+				if err != nil {
+					slog.Error("failed to create SVCFilter", "error", err)
+				} else {
+					router.SetFilter(svcFilter, func(ssrc uint32) {
+						rtcpHandler.ForwardPLI(ssrc)
+					})
+				}
 			}
 
 			r.mu.RLock()

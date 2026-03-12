@@ -158,15 +158,17 @@ func (r *Router) ForwardPackets(remote *webrtc.TrackRemote) {
 		f := r.filter
 		pliCb := r.pliCallback
 		r.mu.RUnlock()
-		if f != nil && !f.Allow(&pkt) {
-			continue
-		}
-		if pliCb != nil {
-			type pliChecker interface {
-				NeedsPLI() bool
+		if f != nil {
+			if pliCb != nil {
+				type pliChecker interface {
+					NeedsPLI() bool
+				}
+				if checker, ok := f.(pliChecker); ok && checker.NeedsPLI() {
+					pliCb(pkt.SSRC)
+				}
 			}
-			if checker, ok := f.(pliChecker); ok && checker.NeedsPLI() {
-				pliCb(pkt.SSRC)
+			if !f.Allow(&pkt) {
+				continue
 			}
 		}
 		r.writeRTPPacket(&pkt)

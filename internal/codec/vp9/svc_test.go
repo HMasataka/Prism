@@ -218,7 +218,9 @@ func TestSetTargetLayersWaitsForKeyframe(t *testing.T) {
 	}
 
 	// Request upgrade to SID=1, TID=1.
-	f.SetTargetLayers(1, 1)
+	if err := f.SetTargetLayers(1, 1); err != nil {
+		t.Fatal(err)
+	}
 
 	// NeedsPLI should return true exactly once.
 	if !f.NeedsPLI() {
